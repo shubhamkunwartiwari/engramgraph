@@ -4,6 +4,19 @@ Latest release (v4.2.0) archived under DOI [`10.5281/zenodo.23250573`](https://d
 
 ---
 
+## [Unreleased] — Integrity, security and build fixes
+### Fixed
+- **Benchmark is now genuinely computed.** `server/realBenchmarkRunner.ts` (referenced by earlier docs but never present) now exists. Ablations, the token-budget sweep and the concurrency table are measured; the hardcoded numbers, fabricated offsets and string p-values were removed. The frozen "genuine" snapshot in the paper generator was replaced by `results/benchmark.json`.
+- **Equal-budget baselines are really equal.** Top-K, 1-hop and PPR now receive exactly the tokens EngramGraph v2 used on the same query (previously PPR got a different, hand-tuned cap). This changes the headline: budget-matched PPR is at least as accurate as v2.
+- **Statistics:** McNemar p-values are exact two-sided binomial tests (the old `2·exp(-χ²/2)` approximation overstated p), and v2 is now actually tested against budget-matched Top-K.
+- **Reproducible tiers:** the seed workspace replaces the mutable "Live" tier; query sets are sampled without replacement (counts are reported, not assumed to be 300).
+- **README/CHANGELOG/PAPER** are regenerated from the result file; claims that the code could not support were removed and limitations added.
+- **OCC is implemented** in `mutateSubtopicGraph` via `baseVersion` (409 on overlap, auto-merge otherwise); previously only the benchmark's hardcoded table claimed it.
+- **Build:** `npm install` no longer fails (esbuild peer conflict); one npm lockfile; multi-stage Dockerfile using `npm ci`; `npm run lint` passes (client fallback types fixed).
+- **Security:** bearer-token auth on mutating routes, same-origin CORS by default, Cypher values escaped, unknown model ids rejected, workspace import validated, bridge-script comment/origin sanitised, no internal error messages leaked, LLM routes rate-limited.
+- **Tests:** API integration tests cover auth, CORS, 404s, OCC 409s and import validation; the hub-node id convention is now a single documented helper; the dev-only wildcard CORS was removed.
+- **Persistence:** corrupt state files are backed up instead of overwritten, writes are atomic, runtime data is no longer tracked in git, repeated FalkorDB write failures flip the UI to "disconnected".
+
 ## [v4.2.0] — 2026-10-08 (Comparative Empirical Study & Practical Application Guide)
 ### Changed
 - **Reframed Paper & Repository as an Objective Comparative Study:** Updated manuscript title to *"When Does Sub-Graph Paging Help? An Empirical Comparison of Full-Context, Top-K, Personalized PageRank, and Summary-Indexed Graph Memory for Multi-Agent Systems"*.

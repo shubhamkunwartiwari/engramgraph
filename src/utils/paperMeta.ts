@@ -1,0 +1,2 @@
+export const OFFICIAL_PAPER_DOI = '10.5281/zenodo.23250573';
+export const OFFICIAL_AUTHOR_ORCID = '0009-0004-8262-7647';

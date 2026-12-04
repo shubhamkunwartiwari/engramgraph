@@ -10,58 +10,131 @@
 
 ---
 
-## Overview & Empirical Findings
+## Overview
 
-This repository contains the open-source reference implementation, deterministic multi-tier benchmark suite (`server/realBenchmarkRunner.ts`), and interactive workspace for evaluating four competing retrieval paradigms for multi-agent software engineering memory under identical compact tuple serialization (`25 tok/node`) across five scale tiers (`20` to `800` nodes, `300` multi-hop causal queries):
+This repository contains the reference implementation of EngramGraph (a sub-topic-partitioned graph memory with write leases and optimistic concurrency control), a deterministic benchmark suite (`server/realBenchmarkRunner.ts`), and an interactive workspace. The benchmark compares six ways of assembling context for multi-hop causal questions over a software-engineering memory graph, under one token model (25 tokens per node in compact serialization):
 
-1. **Small Graphs ($\le 144$ nodes / $\le 3.6\text{k}$ compact tokens): Full Context Dominates.**
-   When the compact workspace fits comfortably inside the prompt (`500–3,600` tokens), serializing the **Full Context** achieves `100%` path coverage and `100%` node recall with zero routing overhead. Paging architectures are unnecessary at this scale.
-2. **Why Naive Summary Paging Fails at Scale (`EngramGraph v1`):**
-   Routing solely on compressed 2-sentence sub-topic summaries works on small graphs (`95.0%` at `20` nodes) but degrades to **`58.3%`** at `384` nodes and **`30.0%`** at `800` nodes (`33.3%` node recall) due to *summary compression loss* (specific leaf identifiers omitted from prose summaries) and *unmounted cross-topic bridge hops*.
-3. **Recovering Multi-Hop Accuracy Under Paging (`EngramGraph v2`):**
-   Augmenting summary routing with an **Entity-Anchor Index Footer** (`+12 tok/sub-topic`), **1-Hop Bidirectional Bridge Closure**, and **Anchor-Seeded Subgraph Projection** ($\tau_{\text{cap}}=60$) recovers complete-chain recall to **`86.7%` at `384` nodes (`95.6%` node coverage)** and **`88.3%` at `800` nodes (`96.1%` node coverage)** while reducing active prompt tokens by **`77.2%` to `87.7%`** (`2,456` vs. `20,000` compact tokens; `96.5%` reduction vs. `70.4k` raw JSON). It also outperforms equal-budget Flat Top-$K$ by **`+20.0 pp` to `+26.6 pp`** (`McNemar p < 0.001`).
-4. **Read-Only Global Graph vs. Read/Write Multi-Agent Concurrency:**
-   For **read-only** multi-hop queries over large static graphs, **Budget-Matched HippoRAG (Global Personalized PageRank)** achieves the highest non-full-context recall (`98.3%` at `384` nodes; `93.3%` at `800` nodes) because random walks traverse all global edges without partition boundaries. However, Global PPR operates over an unpartitioned graph and provides no write isolation. When concurrent agents mutate shared memory, **`EngramGraph v2`** provides sub-topic lease scoping and **Optimistic Concurrency Control (OCC)** ($72.2\%–75.0\%$ syntactic auto-merge, $22.2\%–27.8\%$ semantic supersession rebase, `0` silent lost updates).
+Full context, flat Top-5, budget-matched Top-K, budget-matched 1-hop expansion, budget-matched Personalized PageRank (HippoRAG-style), and EngramGraph v1/v2 (summary-indexed sub-graph paging).
 
----
+Every number below is produced by running the code (`npm run benchmark`) and is stored in [`results/benchmark.json`](./results/benchmark.json). Nothing in the tables is typed by hand.
 
-## Practical Application Decision Matrix
+### What the results show
 
-| Workload Regime & Graph Scale | Recommended Architecture | Active Token Cost | Multi-Hop Chain Recall | Key Engineering Trade-Off & Rationale |
-| :--- | :--- | :--- | :--- | :--- |
-| **Small Project / Single Microservice** (`<= 144` nodes, `<= 3.6k` compact tok) | **Full-Context Compact Serialization** | `500 - 3,600` tok | **`100.0%`** (`100%` node cov.) | Zero routing latency, zero indexing overhead, and guaranteed `100%` recall. Sub-graph paging is unnecessary overhead at this scale. |
-| **Strict Token Budget / Single-Hop Entity Lookup** (`<= 125` tok budget) | **Flat Top-K=5 Lexical / Vector** | `125` tok | `20.0% - 60.0%` (`61% - 82%` node) | Minimal memory footprint and fastest single-call lookup, but misses intermediate causal bridge nodes on 3-hop chains. |
-| **Large Read-Only Knowledge Base / Static Audit** (`384 - 800+` nodes, single writer) | **Budget-Matched HippoRAG (Global PPR)** | `2,188 - 2,456` tok | **`93.3% - 98.3%`** (`98.3% - 99.4%` node) | Highest multi-hop recall under a token cap (`87.7%` savings vs. Full Context), but requires full-graph adjacency in memory and lacks write isolation. |
-| **Large Concurrent Multi-Agent Read/Write Workspace** (`384 - 800+` nodes, `2 - 16` writers) | **EngramGraph v2 (Anchor + Bridge + OCC)** | `2,188 - 2,456` tok | **`86.7% - 88.3%`** (`95.6% - 96.1%` node) | Outperforms equal-budget Top-K by `+20.0 to +26.6 pp`, cuts active tokens by `77.2% - 87.7%`, and provides sub-topic write leases with `0` lost updates. |
+1. **Small graphs: send everything.** Up to 144 nodes the whole graph costs 500 to 3,600 compact tokens, full context is always 100% accurate, and paging saves little (0% at 20 nodes, 21.8% at 48 nodes) or costs accuracy.
+2. **Summary-only routing (v1) degrades with scale.** Complete-chain accuracy falls from 70.0% (48 nodes) to 33.3% (800 nodes), because 2-sentence summaries drop leaf entities and cross-topic bridge nodes.
+3. **Anchors + bridge closure + projection (v2) recover most of it** (86.7% at 800 nodes, 90.0% at 384) while cutting active tokens by 69.9% (384 nodes) to 76.0% (800 nodes) versus compact full context, and by about 91% to 93% versus verbose JSON.
+4. **v2 is not better than simple equal-budget baselines at read-only retrieval.** At the same token budget, Personalized PageRank reaches 98.3% to 100% and 1-hop expansion 78.3% to 100%. v2 beats budget-matched Top-K significantly only at 48 nodes (p=0.0156); at 144, 384 and 800 nodes the difference is not significant. v2's index alone (2,145 tokens at 384 nodes) also exceeds small token budgets, where it loses badly.
+5. **The reason to choose v2 is write safety, not read accuracy.** Partitioned sub-topics support leases and optimistic concurrency control. In the concurrency experiment (real engine, 100 logical commits per configuration) OCC lost 0 updates with 2 to 16 concurrent writers, whereas the same schedule without a version check would silently overwrite 5 (2 agents) to 97 (16 agents) other agents' changes.
 
----
+### Limitations (please read before citing)
 
-## Genuine In-Process Empirical Benchmark Results (v4.2.0)
-
-All retrieval metrics below are computed by executing the actual TypeScript algorithms in `server/realBenchmarkRunner.ts` over real in-memory graph structures (`300` multi-hop causal path queries across `5` tiers):
-
-| Tier (`|V|`, `|E|`, `k`) | Full Context (Compact / JSON) | Engram v1 (Naive Summary) | Engram v2 (Anchor+Bridge) | Flat Top-K=5 (`125` tok) | Budget Top-K (Matched `K`) | HippoRAG-PPR (Matched `K`) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Live** (`20, 22, 4`) | `500 / 1,760` (`100%`) | `369` (`95.0%`) | **`356` (`100.0%`)** | `125` (`60.0%`) | `356` (`95.0%`) | `356` (`100.0%`) |
-| **Tier-S** (`48, 58, 6`) | `1,200 / 4,224` (`100%`) | `640` (`85.0%`) | **`871` (`95.0%`)** | `125` (`52.5%`) | `871` (`87.5%`) | `871` (`97.5%`) |
-| **Tier-M** (`144, 180, 12`) | `3,600 / 12,672` (`100%`) | `1,069` (`75.0%`) | **`1,719` (`95.0%`)** | `125` (`45.0%`) | `1,719` (`76.7%`) | `1,719` (`96.7%`) |
-| **Tier-L** (`384, 490, 24`) | `9,600 / 33,792` (`100%`) | `1,448` (`58.3%`) | **`2,188` (`86.7%`)** | `125` (`30.0%`) | `2,188` (`66.7%`) | `2,188` (`98.3%`) |
-| **Tier-XL** (`800, 1,040, 40`) | `20,000 / 70,400` (`100%`) | `1,895` (`30.0%`) | **`2,456` (`88.3%`)** | `125` (`20.0%`) | `2,456` (`61.7%`) | `2,456` (`93.3%`) |
+- Graphs are **synthetic**, produced by the generator in `server/realBenchmarkRunner.ts`. Results characterise the methods on this generator, not real codebases.
+- The prose summary of each sub-topic is built to name only its first three modules, and entity anchors are built to cover every node. v1's failure and v2's recovery are therefore partly a property of that design.
+- Retrieval scoring is lexical; no LLM is called. Accuracy means every node of the gold causal chain is present in the assembled context, not that a model answered correctly.
+- Retrieval code skips hub nodes by an id convention (`*_0`) that matches the synthetic generator.
+- Tokens are modelled (25 per compact node, 88 for verbose JSON); index tokens use the engine's `estimateTokens()`.
+- Small tiers have few queries (the 20-node workspace has only 6 distinct paths), so their confidence intervals are wide.
 
 ---
 
-## Reproducing the Empirical Benchmarks
+## Benchmark results (generated)
+
+<!-- BENCHMARK:START -->
+
+### Complete-chain accuracy (every node of the causal chain present in the context)
+
+| Tier | Queries | Nodes | Full context | Flat Top-5 | Budget Top-K | 1-hop | Budget PPR | EngramGraph v1 | EngramGraph v2 [95% CI] | v2 vs PPR | v2 vs Top-K |
+| :-- | --: | --: | --: | --: | --: | --: | --: | --: | --: | :-- | :-- |
+| Seed Workspace | 6 | 20 | 100.0% | 16.7% | 100.0% | 100.0% | 100.0% | 16.7% | **100.0%** [61.0, 100.0] | p=1.00 (n.s.) | p=1.00 (n.s.) |
+| Tier-S (48 Nodes) | 60 | 48 | 100.0% | 15.0% | 88.3% | 100.0% | 100.0% | 70.0% | **100.0%** [94.0, 100.0] | p=1.00 (n.s.) | p=0.0156 |
+| Tier-M (144 Nodes) | 60 | 144 | 100.0% | 3.3% | 88.3% | 93.3% | 100.0% | 66.7% | **91.7%** [81.9, 96.4] | p=0.06 (n.s.) | p=0.77 (n.s.) |
+| Tier-L (384 Nodes) | 60 | 384 | 100.0% | 0.0% | 93.3% | 91.7% | 100.0% | 53.3% | **90.0%** [79.9, 95.3] | p=0.0313 | p=0.75 (n.s.) |
+| Tier-XL (800 Nodes) | 60 | 800 | 100.0% | 0.0% | 88.3% | 78.3% | 98.3% | 33.3% | **86.7%** [75.8, 93.1] | p=0.0156 | p=1.00 (n.s.) |
+
+### Active tokens per query (compact serialization, 25 tok/node)
+
+| Tier | Full ctx (compact) | Full ctx (JSON) | v2 index | v2 mounted | v2 total | Reduction vs compact | Reduction vs JSON |
+| :-- | --: | --: | --: | --: | --: | --: | --: |
+| Seed Workspace | 500 | 1,760 | 501 | 246 | 747 | 0.0% | 57.6% |
+| Tier-S (48 Nodes) | 1,200 | 4,224 | 411 | 527 | 938 | 21.8% | 77.8% |
+| Tier-M (144 Nodes) | 3,600 | 12,672 | 940 | 662 | 1,602 | 55.5% | 87.4% |
+| Tier-L (384 Nodes) | 9,600 | 33,792 | 2,145 | 740 | 2,885 | 69.9% | 91.5% |
+| Tier-XL (800 Nodes) | 20,000 | 70,400 | 4,001 | 791 | 4,792 | 76.0% | 93.2% |
+
+### Ablation (Tier-L)
+
+| Variant | Active tokens | Routing | Intra-topic | Cross-topic | Complete-chain | McNemar vs v2 |
+| :-- | --: | --: | --: | --: | --: | :-- |
+| EngramGraph v2 (Entity Anchors + 2-Hop Bridge Closure + Projection) | 2,885 | 86.7% | 100.0% | 80.6% | 90.0% | ref. |
+| w/o Subgraph Projection (mount every node of each mounted sub-topic) | 3,113 | 86.7% | 100.0% | 80.6% | 90.0% | p=1.00 (n.s.) |
+| w/o 2-Hop Bridge-Node Closure (anchors ON, bridge search OFF) | 2,717 | 86.7% | 96.6% | 58.1% | 76.7% | p=0.0078 |
+| EngramGraph v1 (prose summary only: no anchors, no bridge closure, no projection) | 1,777 | 56.7% | 79.3% | 29.0% | 53.3% | p<0.0001 |
+| Summary index only (nothing mounted) | 2,145 | 86.7% | 0.0% | 0.0% | 0.0% | p<0.0001 |
+
+### Token-budget sweep (Tier-L, complete-chain accuracy)
+
+| Budget | Flat Top-K | 1-hop | PPR | EngramGraph v2 | v2 tokens used | v2 within budget |
+| --: | --: | --: | --: | --: | --: | :-- |
+| 500 | 23.3% | 91.7% | 93.3% | 10.0% | 2,619 | no (index alone exceeds it) |
+| 1,500 | 73.3% | 91.7% | 100.0% | 10.0% | 2,619 | no (index alone exceeds it) |
+| 2,886 | 93.3% | 91.7% | 100.0% | 90.0% | 2,885 | yes |
+| 4,000 | 93.3% | 91.7% | 100.0% | 90.0% | 3,113 | yes |
+
+### Concurrent writers (real engine, 100 logical commits each)
+
+| Agents | Stale commits | Auto-merged | Rejected (conflict) | Rebased OK | Lost updates (OCC) | Silent overwrites (no OCC) |
+| --: | --: | --: | --: | --: | --: | --: |
+| 2 | 50 | 45 | 5 | 5 | 0 | 5 |
+| 4 | 75 | 61 | 14 | 14 | 0 | 16 |
+| 8 | 87 | 64 | 23 | 23 | 0 | 37 |
+| 16 | 93 | 51 | 42 | 42 | 0 | 97 |
+
+### Methodology and limitations
+
+- Graphs are synthetic and generated by this module; results characterise the methods on this generator, not on real codebases.
+- The prose summary of each sub-topic names only its first three modules (modelled summary compression loss); entity anchors cover every node.
+- Tokens are modelled at 25 per full node (88 for verbose JSON); index tokens use the engine's estimateTokens().
+- All budget-matched baselines get exactly the tokens EngramGraph v2 used on the same query (index + mounted nodes).
+- Queries are sampled without replacement from all deduplicated non-hub 2-hop and 3-hop paths (at most 60 per tier).
+- McNemar p-values are exact two-sided binomial tests on discordant query pairs.
+- The concurrency experiment drives the real GraphMemoryEngine.mutateSubtopicGraph with baseVersion; silent overwrites are what the same schedule would clobber without the version check.
+- No LLM is called; accuracy means every node of the gold causal chain is present in the assembled context.
+
+<!-- BENCHMARK:END -->
+
+---
+
+## Reproducing the benchmarks
 
 ```bash
-# Install dependencies
-npm install
-
-# Start the full-stack server and interactive benchmark suite on port 3000
-npm run dev
-
-# Trigger a live in-process execution of all 300 multi-hop queries across all 5 tiers
-curl -X POST http://localhost:3000/api/benchmarks/run-real
+npm ci                 # exact dependency versions from package-lock.json
+npm run benchmark      # re-runs everything, rewrites results/, PAPER.tex and the tables above
+npm test               # unit tests (statistics, OCC, benchmark determinism)
+npm run lint           # type check
+npm run build          # production frontend build
 ```
+
+The benchmark is seeded and has no I/O or network access, so repeated runs are byte-identical. `GET /api/benchmark` serves the same result from the running server, and `POST /api/benchmark/run` recomputes it and appends a non-reproducible row for the current live workspace.
+
+## Running the app
+
+```bash
+cp .env.example .env     # set GEMINI_API_KEY to enable the real LLM agents
+npm run dev              # http://localhost:3000
+```
+
+| Variable | Purpose |
+| :-- | :-- |
+| `GEMINI_API_KEY` | Enables LLM-backed agents. Without it runs are marked `simulated`. |
+| `GEMINI_MODEL` | Model id for agents (default set in `server/agentOrchestrator.ts`). |
+| `ENGRAM_API_TOKEN` | Bearer token required for every state-changing `/api` request. **Required in production**; without it (and without `ENGRAM_ALLOW_UNAUTHENTICATED=true`) mutations return 503. |
+| `ENGRAM_CORS_ORIGINS` | Comma-separated origins allowed cross-origin. Same-origin only by default. |
+| `ENGRAM_DATA_DIR` | Where workspace state is persisted (default `./data`, git-ignored; `/tmp` on Vercel, which is **not durable**). |
+| `FALKORDB_URL` | Optional FalkorDB connection for live graph mirroring. |
+
+### Concurrency control
+
+`POST /api/graph/mutate` (and the MCP `engram_commit_memory` tool) accept `baseVersion`, the sub-topic version the agent read. If newer versions exist and changed the same nodes or the summary, the server answers `409` with `conflictingKeys` and writes nothing, so the agent can re-read and rebase. Disjoint changes are auto-merged. Without `baseVersion` the commit is applied unchecked (last write wins). Leases are advisory.
 
 ## Citation
 

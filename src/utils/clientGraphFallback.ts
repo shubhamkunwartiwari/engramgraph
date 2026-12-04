@@ -43,6 +43,7 @@ function recalculateTokens(state: GraphMemoryState): GraphMemoryState {
         description: state.rootGraphDescription,
         subtopicCount: state.subtopics.length,
         nodeCount: state.nodes.length,
+        agentCount: state.agents.length,
         updatedAt: new Date().toISOString(),
       },
     ];
@@ -54,6 +55,7 @@ function recalculateTokens(state: GraphMemoryState): GraphMemoryState {
       description: state.rootGraphDescription,
       subtopicCount: state.subtopics.length,
       nodeCount: state.nodes.length,
+      agentCount: state.agents.length,
       updatedAt: new Date().toISOString(),
     };
     if (idx >= 0) state.workspaces[idx] = meta;
@@ -87,8 +89,8 @@ export function loadBrowserFallbackState(): GraphMemoryState {
           if (!Array.isArray(parsed.workflows)) {
             parsed.workflows = structuredClone(DEFAULT_WORKFLOWS);
           }
-          if (!Array.isArray(parsed.ideSessions)) {
-            parsed.ideSessions = [];
+          if (!Array.isArray(parsed.connectedIdeSessions)) {
+            parsed.connectedIdeSessions = [];
           }
           return recalculateTokens(parsed);
         }
@@ -142,7 +144,7 @@ export function browserCheckoutSubtopic(
       reason,
     });
   }
-  agent.status = 'reasoning';
+  agent.status = 'paged_in_reasoning';
   agent.lastActiveAt = now;
 
   const after = calcActiveTokens(state, agent.id);
@@ -247,7 +249,7 @@ export function browserSwitchAgentModel(
     agentId: agent.id,
     agentName: agent.name,
     activeModel: model.label,
-    phase: 'MODEL_SWITCH',
+    phase: 'MODEL_HOT_SWAP',
     summary: `Hot-swapped ${agent.name} from ${prevLabel} → ${model.label} with 0 token re-ingestion.`,
     detail: `Graph state remains externalized in FalkorDB; ${agent.mountedSubtopicIds.length} active lease(s) preserved.`,
     cypherQuery: `MATCH (a:Agent {id: '${agent.id}'}) SET a.activeModelId = '${model.id}', a.activeModelLabel = '${model.label}'`,
@@ -353,11 +355,12 @@ export function browserMutateSubtopic(payload: {
     if (n.connectToNodeId) {
       state.edges.push({
         id: `edge_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        source: nodeId,
-        target: n.connectToNodeId,
-        relationType: n.relationType || EdgeRelationType.RELATES_TO,
-        weight: 0.94,
+        sourceId: nodeId,
+        targetId: n.connectToNodeId,
+        relation: n.relationType || EdgeRelationType.RELATES_TO,
         rationale: n.edgeRationale || payload.commitMessage,
+        createdByAgentId: payload.agentId,
+        createdAt: now,
       });
     }
   }
@@ -388,6 +391,7 @@ export function browserRunAgentTask(payload: {
   autoEvictOnFinish?: boolean;
   simulateMidRunModelSwitch?: { targetModelId: string };
 }): { run: AgentRunResult; state: GraphMemoryState } {
+  const startedAt = new Date().toISOString();
   let state = loadBrowserFallbackState();
   const primaryAgent =
     state.agents.find((a) => payload.agentIds.includes(a.id)) || state.agents[0];
@@ -448,16 +452,14 @@ export function browserRunAgentTask(payload: {
   const run: AgentRunResult = {
     runId: `run_${Date.now()}`,
     taskPrompt: payload.taskPrompt,
-    involvedAgents: payload.agentIds,
+    mode: payload.agentIds.length > 1 ? 'multi_agent_handoff' : 'single_agent',
+    involvedAgentIds: payload.agentIds,
     modelsUsed,
     finalSynthesis: `Completed selective sub-topic paging across [${targetSub.name}] with ${modelsUsed.join(' → ')}. Peak active context stayed at ${peakActiveTokens} tokens vs ${fullCorpusTokens} full-graph tokens.`,
     steps,
     peakActiveTokens,
-    fullGraphTokens: fullCorpusTokens,
-    tokenSavingsPercent:
-      fullCorpusTokens > 0
-        ? Math.round(((fullCorpusTokens - peakActiveTokens) / fullCorpusTokens) * 100)
-        : 65,
+    fullGraphTokensAvoided: Math.max(0, fullCorpusTokens - peakActiveTokens),
+    startedAt,
     completedAt: new Date().toISOString(),
   };
   state.runHistory.unshift(run);
@@ -535,8 +537,6 @@ export function browserRegisterCustomModel(payload: {
     id: payload.id,
     label: payload.label,
     provider: payload.provider,
-    badgeColor: '#10B981',
-    strengths: 'Custom registered model endpoint',
     isCustom: true,
     endpointRoute: payload.endpointRoute,
     contextBudgetTokens: payload.contextBudgetTokens,
