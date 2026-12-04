@@ -36,11 +36,8 @@ app.use((req, res, next) => {
   if (origin && allowedOrigins.includes(origin)) {
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Vary', 'Origin');
-  } else if (!origin || process.env.NODE_ENV === 'production') {
-    // no CORS headers: browsers enforce same-origin
-  } else {
-    res.header('Access-Control-Allow-Origin', '*'); // local development only
   }
+  // Otherwise no CORS headers are sent: the UI is served from this same origin (including in dev).
   res.header(
     'Access-Control-Allow-Headers',
     'Origin, X-Requested-With, Content-Type, Accept, X-Engram-Client, Authorization'
@@ -724,7 +721,7 @@ async function bootStandaloneServer() {
   });
 }
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.ENGRAM_NO_LISTEN) {
   bootStandaloneServer();
 }
 

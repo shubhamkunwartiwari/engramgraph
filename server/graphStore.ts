@@ -58,6 +58,14 @@ export class OccConflictError extends Error {
   }
 }
 
+/**
+ * Hub nodes (workspace roots) are excluded from retrieval and bridge search. The synthetic benchmark
+ * generator and the seed workspace name them `<prefix>_0`; keep that convention in one place.
+ */
+export function isHubNodeId(id: string): boolean {
+  return id.endsWith('_0');
+}
+
 /** Pseudo-key recorded in a revision's touchedKeys when the commit rewrote the sub-topic summary. */
 export const SUMMARY_KEY = '__summary__';
 
@@ -475,11 +483,11 @@ export class GraphMemoryEngine {
     for (const n of nodesList) {
       if (!mountedSet.has(n.subtopicId)) continue;
       // Skip generic hub_0 nodes when computing causal bridge closure so hubs don't flood bridges
-      if (n.id.endsWith('_0')) continue;
+      if (isHubNodeId(n.id)) continue;
 
       for (const { neighborId, edge } of adj.get(n.id) || []) {
         const nbr = nodeById.get(neighborId);
-        if (!nbr || mountedSet.has(nbr.subtopicId) || nbr.id.endsWith('_0')) continue;
+        if (!nbr || mountedSet.has(nbr.subtopicId) || isHubNodeId(nbr.id)) continue;
         if (!touch1Subs.has(nbr.id)) {
           touch1Subs.set(nbr.id, new Set());
           touch1Edges.set(nbr.id, []);
@@ -598,13 +606,13 @@ export class GraphMemoryEngine {
       const tgtIn = subNodeIds.has(e.targetId);
       if (srcIn && tgtIn) {
         // Ignore artificial hub_0 edges during local path expansion so we follow true causal chains
-        if (!e.sourceId.endsWith('_0') && !e.targetId.endsWith('_0')) {
+        if (!isHubNodeId(e.sourceId) && !isHubNodeId(e.targetId)) {
           adjacency.get(e.sourceId)?.add(e.targetId);
           adjacency.get(e.targetId)?.add(e.sourceId);
         }
-      } else if (srcIn && !tgtIn && !e.sourceId.endsWith('_0')) {
+      } else if (srcIn && !tgtIn && !isHubNodeId(e.sourceId)) {
         boundaryScores.set(e.sourceId, (boundaryScores.get(e.sourceId) || 0) + 2.0);
-      } else if (!srcIn && tgtIn && !e.targetId.endsWith('_0')) {
+      } else if (!srcIn && tgtIn && !isHubNodeId(e.targetId)) {
         boundaryScores.set(e.targetId, (boundaryScores.get(e.targetId) || 0) + 2.0);
       }
     }
