@@ -1,36 +1,125 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
-import { GraphMemoryEngine } from './server/graphStore.ts';
+import crypto from 'crypto';
+import { GraphMemoryEngine, OccConflictError } from './server/graphStore.ts';
 import {
   runAgentMemoryTask,
   runCustomWorkflow,
   partitionDocumentIntoGraph,
 } from './server/agentOrchestrator.ts';
+import { runAcademicBenchmarkSuite } from './server/realBenchmarkRunner.ts';
+import type { AcademicBenchmarkSuiteResult } from './src/types/benchmark.ts';
+import { OFFICIAL_PAPER_DOI, OFFICIAL_AUTHOR_ORCID } from './src/utils/paperMeta.ts';
 import {
   EdgeRelationType,
   MemoryNodeKind,
   ModelProvider,
   IdeClientType,
+  GraphMemoryState,
 } from './src/types/memory.ts';
 
 export const app = express();
 const engine = new GraphMemoryEngine();
 
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '10mb' }));
+
+// --- CORS: same-origin by default. Set ENGRAM_CORS_ORIGINS="https://a.example,https://b.example" to allow others.
+const allowedOrigins = (process.env.ENGRAM_CORS_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.includes(origin)) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+  } else if (!origin || process.env.NODE_ENV === 'production') {
+    // no CORS headers: browsers enforce same-origin
+  } else {
+    res.header('Access-Control-Allow-Origin', '*'); // local development only
+  }
   res.header(
     'Access-Control-Allow-Headers',
     'Origin, X-Requested-With, Content-Type, Accept, X-Engram-Client, Authorization'
   );
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   if (req.method === 'OPTIONS') {
-    res.sendStatus(200);
+    res.sendStatus(204);
     return;
   }
   next();
 });
+
+// --- Authentication for state-changing requests.
+// Set ENGRAM_API_TOKEN and send "Authorization: Bearer <token>". Without a token, mutations are only
+// allowed outside production (or when ENGRAM_ALLOW_UNAUTHENTICATED=true is set explicitly).
+const API_TOKEN = process.env.ENGRAM_API_TOKEN || '';
+function tokenMatches(provided: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(API_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+app.use('/api', (req, res, next) => {
+  const isRead = req.method === 'GET' || req.method === 'HEAD';
+  if (isRead) return next();
+  if (API_TOKEN) {
+    const header = String(req.headers.authorization || '');
+    const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (bearer && tokenMatches(bearer)) return next();
+    res.status(401).json({ error: 'Missing or invalid API token.' });
+    return;
+  }
+  if (process.env.NODE_ENV === 'production' && process.env.ENGRAM_ALLOW_UNAUTHENTICATED !== 'true') {
+    res.status(503).json({
+      error: 'Mutations are disabled: set ENGRAM_API_TOKEN (or ENGRAM_ALLOW_UNAUTHENTICATED=true to opt out).',
+    });
+    return;
+  }
+  next();
+});
+
+// --- Small in-memory rate limiter for routes that spend LLM quota.
+function rateLimit(maxPerMinute: number): express.RequestHandler {
+  const hits = new Map<string, number[]>();
+  return (req, res, next) => {
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const recent = (hits.get(key) || []).filter((t) => now - t < 60_000);
+    if (recent.length >= maxPerMinute) {
+      res.status(429).json({ error: 'Too many requests; slow down.' });
+      return;
+    }
+    recent.push(now);
+    hits.set(key, recent);
+    next();
+  };
+}
+
+const EDGE_RELATIONS = new Set<string>(Object.values(EdgeRelationType));
+const NODE_KINDS = new Set<string>(Object.values(MemoryNodeKind));
+
+function sendError(res: express.Response, err: any, status: number, fallback: string) {
+  if (err instanceof OccConflictError) {
+    res.status(409).json({
+      error: err.message,
+      code: err.code,
+      subtopicId: err.subtopicId,
+      baseVersion: err.baseVersion,
+      currentVersion: err.currentVersion,
+      conflictingKeys: err.conflictingKeys,
+    });
+    return;
+  }
+  if (status >= 500) {
+    console.error(fallback, err);
+    res.status(status).json({ error: fallback });
+    return;
+  }
+  res.status(status).json({ error: err?.message || fallback });
+}
 
 function registerApiRoutes() {
   // 1. Get complete graph & multi-agent memory state
@@ -38,7 +127,7 @@ function registerApiRoutes() {
     try {
       res.json(engine.getState());
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Failed to read graph state' });
+      sendError(res, err, 500, 'Failed to read graph state');
     }
   });
 
@@ -48,7 +137,7 @@ function registerApiRoutes() {
       const view = engine.getAgentScopedGraphView(req.params.agentId);
       res.json(view);
     } catch (err: any) {
-      res.status(404).json({ error: err.message || 'Agent not found' });
+      sendError(res, err, 404, 'Agent not found');
     }
   });
 
@@ -70,7 +159,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to checkout sub-topic' });
+      sendError(res, err, 400, 'Failed to checkout sub-topic');
     }
   });
 
@@ -92,7 +181,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to release sub-topic' });
+      sendError(res, err, 400, 'Failed to release sub-topic');
     }
   });
 
@@ -105,7 +194,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Failed to release all leases' });
+      sendError(res, err, 500, 'Failed to release all leases');
     }
   });
 
@@ -119,6 +208,7 @@ function registerApiRoutes() {
         updatedNodes,
         updatedSummary,
         commitMessage,
+        baseVersion,
       } = req.body;
 
       if (!agentId || !subtopicId) {
@@ -133,16 +223,30 @@ function registerApiRoutes() {
           ? newNodes.map((n: any) => ({
               title: String(n.title || 'Untitled Memory'),
               content: String(n.content || ''),
-              kind: (n.kind as MemoryNodeKind) || MemoryNodeKind.FACT,
-              confidence: Number(n.confidence ?? 0.96),
+              kind: NODE_KINDS.has(n.kind) ? (n.kind as MemoryNodeKind) : MemoryNodeKind.FACT,
+              confidence: Math.min(1, Math.max(0, Number(n.confidence ?? 0.96) || 0.96)),
               connectToNodeId: n.connectToNodeId ? String(n.connectToNodeId) : undefined,
-              relationType: (n.relationType as EdgeRelationType) || EdgeRelationType.RELATES_TO,
+              relationType: EDGE_RELATIONS.has(n.relationType)
+                ? (n.relationType as EdgeRelationType)
+                : EdgeRelationType.RELATES_TO,
               edgeRationale: n.edgeRationale ? String(n.edgeRationale) : undefined,
             }))
           : [],
-        updatedNodes,
+        updatedNodes: Array.isArray(updatedNodes)
+          ? updatedNodes
+              .filter((u: any) => u && u.nodeId)
+              .map((u: any) => ({
+                nodeId: String(u.nodeId),
+                title: u.title ? String(u.title) : undefined,
+                content: String(u.content ?? ''),
+              }))
+          : undefined,
         updatedSummary: String(updatedSummary || ''),
         commitMessage: String(commitMessage || 'Manual graph memory commit'),
+        baseVersion:
+          baseVersion !== undefined && baseVersion !== null && Number.isFinite(Number(baseVersion))
+            ? Number(baseVersion)
+            : undefined,
       });
 
       res.json({
@@ -150,7 +254,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to mutate sub-topic graph' });
+      sendError(res, err, 400, 'Failed to mutate sub-topic graph');
     }
   });
 
@@ -175,12 +279,12 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to create sub-topic' });
+      sendError(res, err, 400, 'Failed to create sub-topic');
     }
   });
 
   // 8. Run Gemini Autonomous Agent or Multi-Agent Coordinated Memory Paging Task
-  app.post('/api/agent/run', async (req, res) => {
+  app.post('/api/agent/run', rateLimit(10), async (req, res) => {
     try {
       const { taskPrompt, agentIds, autoEvictOnFinish, simulateMidRunModelSwitch } = req.body;
       if (!taskPrompt || !Array.isArray(agentIds) || agentIds.length === 0) {
@@ -201,7 +305,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Agent memory execution failed' });
+      sendError(res, err, 500, 'Agent memory execution failed');
     }
   });
 
@@ -219,7 +323,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to switch agent model' });
+      sendError(res, err, 400, 'Failed to switch agent model');
     }
   });
 
@@ -242,7 +346,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to save graph path' });
+      sendError(res, err, 400, 'Failed to save graph path');
     }
   });
 
@@ -260,7 +364,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to connect to FalkorDB' });
+      sendError(res, err, 400, 'Failed to connect to FalkorDB');
     }
   });
 
@@ -269,7 +373,7 @@ function registerApiRoutes() {
     try {
       res.json({ cypher: engine.generateExportCypherScript() });
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Failed to generate Cypher script' });
+      sendError(res, err, 500, 'Failed to generate Cypher script');
     }
   });
 
@@ -279,7 +383,7 @@ function registerApiRoutes() {
       const state = engine.resetToDefault();
       res.json({ state });
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Failed to reset graph' });
+      sendError(res, err, 500, 'Failed to reset graph');
     }
   });
 
@@ -298,7 +402,7 @@ function registerApiRoutes() {
       });
       res.json({ state });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to create workspace' });
+      sendError(res, err, 400, 'Failed to create workspace');
     }
   });
 
@@ -312,7 +416,7 @@ function registerApiRoutes() {
       const state = engine.switchWorkspace(String(workspaceId));
       res.json({ state });
     } catch (err: any) {
-      res.status(404).json({ error: err.message || 'Workspace not found' });
+      sendError(res, err, 404, 'Workspace not found');
     }
   });
 
@@ -321,12 +425,12 @@ function registerApiRoutes() {
       const state = engine.importWorkspaceJson(req.body);
       res.json({ state });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to import workspace JSON' });
+      sendError(res, err, 400, 'Failed to import workspace JSON');
     }
   });
 
   // 13. AI Document / Codebase Auto-Partitioner into Graph Sub-Topics
-  app.post('/api/graph/ingest-document', async (req, res) => {
+  app.post('/api/graph/ingest-document', rateLimit(10), async (req, res) => {
     try {
       const { documentTitle, rawText, agentId } = req.body;
       if (!rawText || !String(rawText).trim()) {
@@ -343,7 +447,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to ingest document into graph' });
+      sendError(res, err, 400, 'Failed to ingest document into graph');
     }
   });
 
@@ -367,7 +471,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to register custom model' });
+      sendError(res, err, 400, 'Failed to register custom model');
     }
   });
 
@@ -391,7 +495,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to create agent' });
+      sendError(res, err, 400, 'Failed to create agent');
     }
   });
 
@@ -400,7 +504,7 @@ function registerApiRoutes() {
       engine.deleteAgent(req.params.agentId);
       res.json({ state: engine.getState() });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to delete agent' });
+      sendError(res, err, 400, 'Failed to delete agent');
     }
   });
 
@@ -419,7 +523,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to save workflow' });
+      sendError(res, err, 400, 'Failed to save workflow');
     }
   });
 
@@ -428,11 +532,11 @@ function registerApiRoutes() {
       engine.deleteWorkflow(req.params.workflowId);
       res.json({ state: engine.getState() });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to delete workflow' });
+      sendError(res, err, 400, 'Failed to delete workflow');
     }
   });
 
-  app.post('/api/workflows/:workflowId/run', async (req, res) => {
+  app.post('/api/workflows/:workflowId/run', rateLimit(10), async (req, res) => {
     try {
       const run = await runCustomWorkflow(engine, req.params.workflowId);
       res.json({
@@ -440,7 +544,7 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Workflow execution failed' });
+      sendError(res, err, 400, 'Workflow execution failed');
     }
   });
 
@@ -451,33 +555,41 @@ function registerApiRoutes() {
       const agentId = String(req.query.agentId || state.agents[0]?.id || 'agent_atlas');
       res.json(engine.getAgentScopedGraphView(agentId));
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, 400, 'Request failed');
     }
   });
 
   app.post('/api/v1/checkout', async (req, res) => {
     try {
       const state = engine.getState();
-      const agentId = String(req.body.agentId || state.agents[0]?.id);
-      const subtopicId = String(req.body.subtopicId || state.subtopics[0]?.id);
+      const agentId = req.body.agentId || state.agents[0]?.id;
+      const subtopicId = req.body.subtopicId || state.subtopics[0]?.id;
+      if (!agentId || !subtopicId) {
+        res.status(400).json({ error: 'agentId and subtopicId are required' });
+        return;
+      }
       const reason = String(req.body.reason || 'External SDK checkout');
-      const result = await engine.checkoutSubtopic(agentId, subtopicId, reason);
-      res.json({ status: 'MOUNTED', subtopic: result.subtopic, nodes: result.nodes, edges: result.edges });
+      const result = await engine.checkoutSubtopic(String(agentId), String(subtopicId), reason);
+      res.json({ status: 'MOUNTED', version: result.subtopic.version, subtopic: result.subtopic, nodes: result.nodes, edges: result.edges });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, 400, 'Request failed');
     }
   });
 
   app.post('/api/v1/release', async (req, res) => {
     try {
       const state = engine.getState();
-      const agentId = String(req.body.agentId || state.agents[0]?.id);
-      const subtopicId = String(req.body.subtopicId || state.subtopics[0]?.id);
+      const agentId = req.body.agentId || state.agents[0]?.id;
+      const subtopicId = req.body.subtopicId || state.subtopics[0]?.id;
+      if (!agentId || !subtopicId) {
+        res.status(400).json({ error: 'agentId and subtopicId are required' });
+        return;
+      }
       const reason = String(req.body.reason || 'External SDK release');
-      const result = await engine.releaseSubtopic(agentId, subtopicId, reason);
+      const result = await engine.releaseSubtopic(String(agentId), String(subtopicId), reason);
       res.json({ status: 'RELEASED', subtopicId: result.subtopic.id, activeTokensAfter: result.step.activeTokensAfter });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, 400, 'Request failed');
     }
   });
 
@@ -517,10 +629,15 @@ function registerApiRoutes() {
 
   // 19. Downloadable Zero-Dependency Node.js MCP Stdio Bridge Script for Claude Code & Codex CLI
   app.get('/api/ide/engram-mcp-bridge.mjs', (req, res) => {
-    const origin =
-      String(req.query.origin || '') ||
-      process.env.APP_URL ||
-      `${req.protocol}://${req.get('host')}`;
+    let origin = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    if (req.query.origin) {
+      try {
+        const u = new URL(String(req.query.origin));
+        if (u.protocol === 'http:' || u.protocol === 'https:') origin = u.origin;
+      } catch {
+        /* ignore malformed origin and keep the default */
+      }
+    }
     const agentId = req.query.agentId ? String(req.query.agentId) : undefined;
     const script = engine.generateStandaloneMcpBridgeScript(origin, agentId);
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
@@ -543,29 +660,42 @@ function registerApiRoutes() {
         state: engine.getState(),
       });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || 'Failed to register IDE session' });
+      sendError(res, err, 400, 'Failed to register IDE session');
     }
   });
 
-  // 28. Academic Research Benchmark Suite ($0 Empirical Evaluation)
-  app.get('/api/benchmark', (_req, res) => {
+  // 21. Benchmark suite. Deterministic, so the reproducible result is computed once and cached;
+  // POST /api/benchmark/run recomputes it and appends a (non-reproducible) row for the live workspace.
+  let cachedBenchmark: Promise<AcademicBenchmarkSuiteResult> | null = null;
+  const buildBenchmark = async (liveState?: GraphMemoryState): Promise<AcademicBenchmarkSuiteResult> => ({
+    timestamp: new Date().toISOString(),
+    doi: OFFICIAL_PAPER_DOI,
+    orcid: OFFICIAL_AUTHOR_ORCID,
+    ...(await runAcademicBenchmarkSuite({ liveState })),
+  });
+
+  app.get('/api/benchmark', async (_req, res) => {
     try {
-      res.json(engine.runAcademicBenchmarkSuite());
+      cachedBenchmark ??= buildBenchmark();
+      res.json(await cachedBenchmark);
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Benchmark failed' });
+      cachedBenchmark = null;
+      sendError(res, err, 500, 'Benchmark failed');
     }
   });
 
-  app.post('/api/benchmark/run', (_req, res) => {
+  app.post('/api/benchmark/run', rateLimit(5), async (_req, res) => {
     try {
-      const results = engine.runAcademicBenchmarkSuite();
-      res.json({
-        results,
-        state: engine.getState(),
-      });
+      const results = await buildBenchmark(engine.getState());
+      res.json({ results, state: engine.getState() });
     } catch (err: any) {
-      res.status(500).json({ error: err.message || 'Benchmark execution failed' });
+      sendError(res, err, 500, 'Benchmark execution failed');
     }
+  });
+
+  // Unknown API routes must not fall through to the SPA's index.html.
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
   });
 }
 

@@ -27,9 +27,57 @@ import {
   estimateTokens,
 } from './initialGraphData.ts';
 
-const DATA_DIR = process.env.VERCEL
-  ? path.join('/tmp', 'engram_data')
-  : path.resolve(process.cwd(), 'data');
+/** Escapes a value as a single-quoted Cypher string literal (backslashes, quotes and control chars). */
+export function cypherString(value: unknown): string {
+  const raw = String(value ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t');
+  return `'${raw}'`;
+}
+
+/**
+ * Raised when a commit carries a stale `baseVersion` and touches something another agent
+ * changed since that version (optimistic concurrency control).
+ */
+export class OccConflictError extends Error {
+  readonly code = 'OCC_CONFLICT';
+  constructor(
+    public readonly subtopicId: string,
+    public readonly baseVersion: number,
+    public readonly currentVersion: number,
+    public readonly conflictingKeys: string[]
+  ) {
+    super(
+      `OCC conflict on ${subtopicId}: base v${baseVersion} is stale (current v${currentVersion}); ` +
+        `overlapping changes: ${conflictingKeys.join(', ')}. Re-read the sub-topic and rebase.`
+    );
+    this.name = 'OccConflictError';
+  }
+}
+
+/** Pseudo-key recorded in a revision's touchedKeys when the commit rewrote the sub-topic summary. */
+export const SUMMARY_KEY = '__summary__';
+
+/**
+ * Appends a short note to an existing summary without discarding it. When the result is longer than
+ * `maxChars`, the oldest sentences are dropped first so recent context is preserved.
+ */
+export function composeSummary(existing: string, note: string, maxChars = 420): string {
+  const sentences = `${existing.trim()} ${note.trim()}`
+    .split(/(?<=[.!?])\s+/)
+    .filter(Boolean);
+  while (sentences.length > 1 && sentences.join(' ').length > maxChars) sentences.shift();
+  return sentences.join(' ');
+}
+
+const DATA_DIR = process.env.ENGRAM_DATA_DIR
+  ? path.resolve(process.env.ENGRAM_DATA_DIR)
+  : process.env.VERCEL
+    ? path.join('/tmp', 'engram_data')
+    : path.resolve(process.cwd(), 'data');
 const STATE_FILE = path.join(DATA_DIR, 'graph_memory.json');
 const WORKSPACES_DIR = path.join(DATA_DIR, 'workspaces');
 
@@ -38,10 +86,20 @@ export class GraphMemoryEngine {
   private falkorClient: Awaited<ReturnType<typeof FalkorDB.connect>> | null = null;
   private graphName: string = process.env.FALKORDB_GRAPH_NAME || 'engram_multi_agent_memory';
 
-  constructor() {
-    this.state = this.loadFromDisk();
+  private readonly persist: boolean;
+  private falkorFailures = 0;
+
+  /**
+   * @param options.persist when false the engine is purely in-memory (used by tests and benchmarks)
+   * @param options.initialState state to start from instead of the on-disk / seed state
+   */
+  constructor(options: { persist?: boolean; initialState?: GraphMemoryState } = {}) {
+    this.persist = options.persist !== false;
+    this.state = options.initialState
+      ? structuredClone(options.initialState)
+      : this.loadFromDisk();
     this.recalculateTokenCounts();
-    if (process.env.FALKORDB_URL) {
+    if (this.persist && process.env.FALKORDB_URL) {
       this.connectFalkorDB(process.env.FALKORDB_URL).catch((err) => {
         console.warn('Optional FalkorDB connection not reachable at startup, using persistent disk Cypher engine:', err.message);
       });
@@ -125,20 +183,21 @@ export class GraphMemoryEngine {
   }
 
   private loadFromDisk(): GraphMemoryState {
+    if (!this.persist) return structuredClone(INITIAL_GRAPH_STATE);
     try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      if (!fs.existsSync(WORKSPACES_DIR)) {
-        fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
-      }
+      fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
       if (fs.existsSync(STATE_FILE)) {
         const raw = fs.readFileSync(STATE_FILE, 'utf-8');
-        const parsed = JSON.parse(raw) as GraphMemoryState;
-        if (parsed && parsed.rootGraphId && Array.isArray(parsed.subtopics)) {
-          const normalized = this.normalizeLoadedState(parsed);
-          this.saveToDisk(normalized);
-          return normalized;
+        try {
+          const parsed = JSON.parse(raw) as GraphMemoryState;
+          if (parsed && parsed.rootGraphId && Array.isArray(parsed.subtopics)) {
+            return this.normalizeLoadedState(parsed);
+          }
+        } catch (parseErr) {
+          // Keep the unreadable file instead of silently overwriting it with the seed state.
+          const backup = `${STATE_FILE}.corrupt-${Date.now()}`;
+          fs.copyFileSync(STATE_FILE, backup);
+          console.warn(`Graph state was unreadable; backed it up to ${backup}:`, parseErr);
         }
       }
     } catch (e) {
@@ -149,17 +208,19 @@ export class GraphMemoryEngine {
     return initial;
   }
 
+  private writeFileAtomic(file: string, contents: string): void {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, contents, 'utf-8');
+    fs.renameSync(tmp, file);
+  }
+
   private saveToDisk(stateToSave: GraphMemoryState = this.state): void {
+    if (!this.persist) return;
     try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      if (!fs.existsSync(WORKSPACES_DIR)) {
-        fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
-      }
-      fs.writeFileSync(STATE_FILE, JSON.stringify(stateToSave, null, 2), 'utf-8');
-      const wsFile = this.getWorkspaceFilePath(stateToSave.rootGraphId);
-      fs.writeFileSync(wsFile, JSON.stringify(stateToSave, null, 2), 'utf-8');
+      fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
+      const json = JSON.stringify(stateToSave, null, 2);
+      this.writeFileAtomic(STATE_FILE, json);
+      this.writeFileAtomic(this.getWorkspaceFilePath(stateToSave.rootGraphId), json);
     } catch (e) {
       console.error('Failed to persist graph state to disk:', e);
     }
@@ -167,10 +228,10 @@ export class GraphMemoryEngine {
 
   public listWorkspaces(): WorkspaceMetadata[] {
     try {
-      if (!fs.existsSync(WORKSPACES_DIR)) {
-        fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
-      }
-      const files = fs.readdirSync(WORKSPACES_DIR).filter((f) => f.endsWith('.json'));
+      if (this.persist) fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
+      const files = this.persist
+        ? fs.readdirSync(WORKSPACES_DIR).filter((f) => f.endsWith('.json'))
+        : [];
       const list: WorkspaceMetadata[] = [];
       for (const file of files) {
         try {
@@ -184,8 +245,7 @@ export class GraphMemoryEngine {
               subtopicCount: Array.isArray(ws.subtopics) ? ws.subtopics.length : 0,
               nodeCount: Array.isArray(ws.nodes) ? ws.nodes.length : 0,
               agentCount: Array.isArray(ws.agents) ? ws.agents.length : 0,
-              updatedAt:
-                ws.subtopics?.[0]?.updatedAt || new Date().toISOString(),
+              updatedAt: fs.statSync(path.join(WORKSPACES_DIR, file)).mtime.toISOString(),
             });
           }
         } catch {
@@ -262,6 +322,38 @@ export class GraphMemoryEngine {
   public importWorkspaceJson(rawState: Partial<GraphMemoryState>): GraphMemoryState {
     if (!rawState || !Array.isArray(rawState.subtopics) || !Array.isArray(rawState.nodes)) {
       throw new Error('Invalid workspace JSON: must include subtopics and nodes arrays.');
+    }
+    const isStr = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 200;
+    const subIds = new Set<string>();
+    for (const sub of rawState.subtopics as unknown as Array<Record<string, unknown>>) {
+      if (!sub || !isStr(sub.id) || !isStr(sub.name) || typeof sub.summary !== 'string') {
+        throw new Error('Invalid workspace JSON: each subtopic needs string id, name and summary.');
+      }
+      subIds.add(sub.id as string);
+    }
+    const nodeIds = new Set<string>();
+    for (const node of rawState.nodes as unknown as Array<Record<string, unknown>>) {
+      if (
+        !node ||
+        !isStr(node.id) ||
+        !isStr(node.subtopicId) ||
+        !subIds.has(node.subtopicId as string) ||
+        typeof node.title !== 'string' ||
+        typeof node.content !== 'string'
+      ) {
+        throw new Error(
+          'Invalid workspace JSON: each node needs string id, title, content and a subtopicId that exists.'
+        );
+      }
+      nodeIds.add(node.id as string);
+    }
+    if (rawState.edges !== undefined) {
+      if (!Array.isArray(rawState.edges)) throw new Error('Invalid workspace JSON: edges must be an array.');
+      for (const e of rawState.edges as unknown as Array<Record<string, unknown>>) {
+        if (!e || !nodeIds.has(e.sourceId as string) || !nodeIds.has(e.targetId as string)) {
+          throw new Error('Invalid workspace JSON: every edge must reference existing node ids.');
+        }
+      }
     }
     const imported: GraphMemoryState = this.normalizeLoadedState({
       ...structuredClone(INITIAL_GRAPH_STATE),
@@ -618,8 +710,20 @@ export class GraphMemoryEngine {
     try {
       const graph = this.falkorClient.selectGraph(this.graphName);
       await graph.query(cypher, { params });
+      this.falkorFailures = 0;
     } catch (err: any) {
       console.warn('FalkorDB live query warning:', err?.message);
+      // Do not keep reporting "connected" while writes are failing: after repeated failures,
+      // fall back to the embedded engine so the UI reflects reality.
+      this.falkorFailures += 1;
+      if (this.falkorFailures >= 3) {
+        await this.falkorClient?.close().catch(() => {});
+        this.falkorClient = null;
+        this.state.falkorConnected = false;
+        this.state.falkorEndpoint = 'embedded://falkordb-cypher-engine';
+        this.falkorFailures = 0;
+        this.saveToDisk();
+      }
     }
   }
 
@@ -735,12 +839,12 @@ export class GraphMemoryEngine {
 
     const modelDescriptor =
       this.state.availableModels.find((m) => m.id === newModelId) ||
-      SUPPORTED_AGENT_MODELS.find((m) => m.id === newModelId) ||
-      {
-        id: newModelId,
-        label: newModelId,
-        provider: 'OpenAI ChatGPT' as const,
-      };
+      SUPPORTED_AGENT_MODELS.find((m) => m.id === newModelId);
+    if (!modelDescriptor) {
+      throw new Error(
+        `Unknown model "${newModelId}". Register it via POST /api/models before switching to it.`
+      );
+    }
 
     const previousModel = agent.activeModelLabel;
     const now = new Date().toISOString();
@@ -761,7 +865,7 @@ export class GraphMemoryEngine {
       }
     }
 
-    const cypher = `MATCH (a:Agent {id: '${agent.id}'})\nSET a.activeModelId = '${modelDescriptor.id}',\n    a.activeModelLabel = ${JSON.stringify(modelDescriptor.label)},\n    a.activeProvider = ${JSON.stringify(modelDescriptor.provider)},\n    a.modelSwitchCount = ${agent.modelSwitchCount}\nWITH a OPTIONAL MATCH (a)-[lease:HOLDING_CONTEXT]->(s:SubTopic)\nSET lease.activeModel = ${JSON.stringify(modelDescriptor.label)}\nRETURN a.id, a.activeModelLabel, collect(s.id) AS preservedLeases, a.activePathIds AS preservedPaths`;
+    const cypher = `MATCH (a:Agent {id: ${cypherString(agent.id)}})\nSET a.activeModelId = ${cypherString(modelDescriptor.id)},\n    a.activeModelLabel = ${JSON.stringify(modelDescriptor.label)},\n    a.activeProvider = ${JSON.stringify(modelDescriptor.provider)},\n    a.modelSwitchCount = ${agent.modelSwitchCount}\nWITH a OPTIONAL MATCH (a)-[lease:HOLDING_CONTEXT]->(s:SubTopic)\nSET lease.activeModel = ${JSON.stringify(modelDescriptor.label)}\nRETURN a.id, a.activeModelLabel, collect(s.id) AS preservedLeases, a.activePathIds AS preservedPaths`;
 
     await this.runCypherOnFalkor(cypher);
 
@@ -1014,7 +1118,7 @@ export class GraphMemoryEngine {
     agent.lastActiveAt = new Date().toISOString();
     const { totalActiveTokens } = this.getAgentActiveTokens(agentId);
 
-    const cypher = `MATCH (g:RootGraph {id: '${this.state.rootGraphId}'})-[:HAS_SUBTOPIC]->(s:SubTopic)\nOPTIONAL MATCH (p:TraversalPath)\nRETURN s.id, s.name, s.domain, s.summary, s.version, collect(DISTINCT p.id) AS sharedPaths\nORDER BY s.id`;
+    const cypher = `MATCH (g:RootGraph {id: ${cypherString(this.state.rootGraphId)}})-[:HAS_SUBTOPIC]->(s:SubTopic)\nOPTIONAL MATCH (p:TraversalPath)\nRETURN s.id, s.name, s.domain, s.summary, s.version, collect(DISTINCT p.id) AS sharedPaths\nORDER BY s.id`;
 
     const step: PagingTraceStep = {
       id: `trace_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1103,7 +1207,7 @@ export class GraphMemoryEngine {
       }
     }
 
-    const cypher = `MATCH (a:Agent {id: '${agent.id}'}), (s:SubTopic {id: '${subtopic.id}'})\nMERGE (a)-[:HOLDING_CONTEXT {checkedOutAt: '${now}', activeModel: ${JSON.stringify(agent.activeModelLabel)}, reason: ${JSON.stringify(reason)}}]->(s)\nWITH s MATCH (s)-[:CONTAINS_MEMORY]->(m:MemoryNode)\nOPTIONAL MATCH (m)-[r]->(target:MemoryNode)\nRETURN s, collect(DISTINCT m) AS nodes, collect(DISTINCT r) AS edges`;
+    const cypher = `MATCH (a:Agent {id: ${cypherString(agent.id)}}), (s:SubTopic {id: ${cypherString(subtopic.id)}})\nMERGE (a)-[:HOLDING_CONTEXT {checkedOutAt: ${cypherString(now)}, activeModel: ${JSON.stringify(agent.activeModelLabel)}, reason: ${JSON.stringify(reason)}}]->(s)\nWITH s MATCH (s)-[:CONTAINS_MEMORY]->(m:MemoryNode)\nOPTIONAL MATCH (m)-[r]->(target:MemoryNode)\nRETURN s, collect(DISTINCT m) AS nodes, collect(DISTINCT r) AS edges`;
 
     await this.runCypherOnFalkor(cypher);
 
@@ -1155,17 +1259,59 @@ export class GraphMemoryEngine {
     }>;
     updatedSummary: string;
     commitMessage: string;
+    /**
+     * Sub-topic version the agent last read. When provided, the commit is checked with optimistic
+     * concurrency control: if newer versions exist and touched the same nodes (or the summary),
+     * an OccConflictError is thrown and nothing is written; if they touched disjoint keys the
+     * commit is auto-merged. When omitted the commit is applied unchecked (last write wins).
+     */
+    baseVersion?: number;
   }): Promise<{
     step: PagingTraceStep;
     subtopic: SubTopic;
     createdNodes: MemoryNode[];
     createdEdges: MemoryEdge[];
+    occ: { status: 'unchecked' | 'clean' | 'auto_merged'; baseVersion?: number; currentVersion: number };
   }> {
     const agent = this.state.agents.find((a) => a.id === params.agentId);
     if (!agent) throw new Error(`Agent ${params.agentId} not found`);
 
     const subtopic = this.state.subtopics.find((s) => s.id === params.subtopicId);
     if (!subtopic) throw new Error(`Sub-Topic ${params.subtopicId} not found`);
+
+    // Keys this commit would modify (new nodes can never collide, so only updates and the summary count).
+    const wantsSummary = !!params.updatedSummary && params.updatedSummary.trim().length > 10;
+    const touchedKeys = [
+      ...(params.updatedNodes || [])
+        .filter((u) =>
+          this.state.nodes.some((n) => n.id === u.nodeId && n.subtopicId === subtopic.id)
+        )
+        .map((u) => u.nodeId),
+      ...(wantsSummary ? [SUMMARY_KEY] : []),
+    ];
+
+    let occStatus: 'unchecked' | 'clean' | 'auto_merged' = 'unchecked';
+    if (typeof params.baseVersion === 'number') {
+      occStatus = 'clean';
+      if (params.baseVersion > subtopic.version) {
+        throw new Error(
+          `baseVersion ${params.baseVersion} is newer than ${subtopic.id} v${subtopic.version}.`
+        );
+      }
+      if (params.baseVersion < subtopic.version) {
+        const intervening = subtopic.revisionHistory.filter((r) => r.version > params.baseVersion!);
+        // Revisions written before OCC existed have no touchedKeys: treat them as touching everything.
+        const knownHistory =
+          intervening.length === subtopic.version - params.baseVersion &&
+          intervening.every((r) => Array.isArray(r.touchedKeys));
+        const changed = new Set(intervening.flatMap((r) => r.touchedKeys || []));
+        const overlap = knownHistory ? touchedKeys.filter((k) => changed.has(k)) : touchedKeys;
+        if (overlap.length > 0) {
+          throw new OccConflictError(subtopic.id, params.baseVersion, subtopic.version, overlap);
+        }
+        occStatus = 'auto_merged';
+      }
+    }
 
     const beforeStats = this.getAgentActiveTokens(params.agentId);
     const now = new Date().toISOString();
@@ -1260,6 +1406,7 @@ export class GraphMemoryEngine {
       authoredByModel: agent.activeModelLabel,
       updatedAt: now,
       commitNote: params.commitMessage,
+      touchedKeys,
     });
 
     this.recalculateTokenCounts();
@@ -1268,11 +1415,11 @@ export class GraphMemoryEngine {
     const nodeCreateCypher = createdNodes
       .map(
         (n) =>
-          `CREATE (s)-[:CONTAINS_MEMORY]->(:MemoryNode {id: '${n.id}', kind: '${n.kind}', authoredByModel: ${JSON.stringify(agent.activeModelLabel)}, title: ${JSON.stringify(n.title)}, content: ${JSON.stringify(n.content)}})`
+          `CREATE (s)-[:CONTAINS_MEMORY]->(:MemoryNode {id: ${cypherString(n.id)}, kind: ${cypherString(n.kind)}, authoredByModel: ${JSON.stringify(agent.activeModelLabel)}, title: ${JSON.stringify(n.title)}, content: ${JSON.stringify(n.content)}})`
       )
       .join('\n');
 
-    const cypher = `MATCH (s:SubTopic {id: '${subtopic.id}'})\n${nodeCreateCypher ? nodeCreateCypher + '\n' : ''}SET s.summary = ${JSON.stringify(subtopic.summary)},\n    s.version = ${subtopic.version},\n    s.lastUpdatedBy = '${agent.id}',\n    s.lastUpdatedByModel = ${JSON.stringify(agent.activeModelLabel)},\n    s.updatedAt = '${now}'\nRETURN s.id, s.version, s.summary`;
+    const cypher = `MATCH (s:SubTopic {id: ${cypherString(subtopic.id)}})\n${nodeCreateCypher ? nodeCreateCypher + '\n' : ''}SET s.summary = ${JSON.stringify(subtopic.summary)},\n    s.version = ${subtopic.version},\n    s.lastUpdatedBy = ${cypherString(agent.id)},\n    s.lastUpdatedByModel = ${JSON.stringify(agent.activeModelLabel)},\n    s.updatedAt = ${cypherString(now)}\nRETURN s.id, s.version, s.summary`;
 
     await this.runCypherOnFalkor(cypher);
 
@@ -1301,6 +1448,7 @@ export class GraphMemoryEngine {
       subtopic,
       createdNodes,
       createdEdges,
+      occ: { status: occStatus, baseVersion: params.baseVersion, currentVersion: subtopic.version },
     };
   }
 
@@ -1327,7 +1475,7 @@ export class GraphMemoryEngine {
     const afterStats = this.getAgentActiveTokens(agentId);
     const freedTokens = Math.max(0, beforeStats.totalActiveTokens - afterStats.totalActiveTokens);
 
-    const cypher = `MATCH (a:Agent {id: '${agent.id}'})-[lease:HOLDING_CONTEXT]->(s:SubTopic {id: '${subtopic.id}'})\nDELETE lease\nRETURN a.id AS agentId, s.id AS releasedSubtopic, s.version AS persistedVersion`;
+    const cypher = `MATCH (a:Agent {id: ${cypherString(agent.id)}})-[lease:HOLDING_CONTEXT]->(s:SubTopic {id: ${cypherString(subtopic.id)}})\nDELETE lease\nRETURN a.id AS agentId, s.id AS releasedSubtopic, s.version AS persistedVersion`;
 
     await this.runCypherOnFalkor(cypher);
 
@@ -1428,7 +1576,7 @@ export class GraphMemoryEngine {
     this.recalculateTokenCounts();
     const { totalActiveTokens } = this.getAgentActiveTokens(agent.id);
 
-    const cypher = `MATCH (g:RootGraph {id: '${this.state.rootGraphId}'})\nCREATE (g)-[:HAS_SUBTOPIC]->(s:SubTopic {\n  id: '${newSub.id}',\n  name: ${JSON.stringify(newSub.name)},\n  domain: ${JSON.stringify(newSub.domain)},\n  summary: ${JSON.stringify(newSub.summary)},\n  version: 1,\n  lastUpdatedByModel: ${JSON.stringify(agent.activeModelLabel)}\n})\nRETURN s`;
+    const cypher = `MATCH (g:RootGraph {id: ${cypherString(this.state.rootGraphId)}})\nCREATE (g)-[:HAS_SUBTOPIC]->(s:SubTopic {\n  id: ${cypherString(newSub.id)},\n  name: ${JSON.stringify(newSub.name)},\n  domain: ${JSON.stringify(newSub.domain)},\n  summary: ${JSON.stringify(newSub.summary)},\n  version: 1,\n  lastUpdatedByModel: ${JSON.stringify(agent.activeModelLabel)}\n})\nRETURN s`;
 
     await this.runCypherOnFalkor(cypher);
 
@@ -1495,7 +1643,7 @@ export class GraphMemoryEngine {
             subtopicName: sub.name,
             summary: `Evicted [${sub.name}] from ${agent.name} (${agent.activeModelLabel}) back to FalkorDB.`,
             detail: 'Triggered context garbage collection sweep — agent now holds only the Sub-Topic Summary Index.',
-            cypherQuery: `MATCH (a:Agent {id: '${agent.id}'})-[lease:HOLDING_CONTEXT]->(s:SubTopic {id: '${sub.id}'}) DELETE lease`,
+            cypherQuery: `MATCH (a:Agent {id: ${cypherString(agent.id)}})-[lease:HOLDING_CONTEXT]->(s:SubTopic {id: ${cypherString(sub.id)}}) DELETE lease`,
             activeTokensBefore: before,
             activeTokensAfter: after,
           };
@@ -1916,6 +2064,11 @@ export class GraphMemoryEngine {
                   connectToNodeId: { type: 'string' },
                   updatedSummary: { type: 'string' },
                   commitMessage: { type: 'string' },
+                  baseVersion: {
+                    type: 'number',
+                    description:
+                      'Sub-topic version you read (from engram_checkout_subtopic). Enables optimistic concurrency control: a stale commit that overlaps newer changes is rejected so you can rebase.',
+                  },
                 },
                 required: ['subtopicId', 'title', 'content'],
               },
@@ -2033,7 +2186,7 @@ export class GraphMemoryEngine {
         const kind = (args.kind as MemoryNodeKind) || MemoryNodeKind.DECISION;
         const updatedSummary = String(
           args.updatedSummary ||
-            `${sub.summary.split('.')[0]}. Updated via ${clientType} with "${title}".`
+            composeSummary(sub.summary, `Updated via ${clientType}: "${title}".`)
         );
         const commitMessage = String(
           args.commitMessage || `[${clientType}] Committed "${title}"`
@@ -2056,6 +2209,10 @@ export class GraphMemoryEngine {
           ],
           updatedSummary,
           commitMessage,
+          baseVersion:
+            args.baseVersion !== undefined && Number.isFinite(Number(args.baseVersion))
+              ? Number(args.baseVersion)
+              : undefined,
         });
 
         return {
@@ -2147,8 +2304,8 @@ export class GraphMemoryEngine {
     return `#!/usr/bin/env node
 /**
  * EngramGraph — Zero-Dependency MCP Stdio Bridge for Claude Code, OpenAI Codex CLI, Cursor & VS Code
- * Workspace: ${this.state.rootGraphName} (${this.state.rootGraphId})
- * Default Bound Agent: ${agentId}
+ * Workspace id: ${this.state.rootGraphId.replace(/[^a-zA-Z0-9_-]/g, '_')}
+ * Default Bound Agent: ${agentId.replace(/[^a-zA-Z0-9_-]/g, '_')}
  *
  * Usage with Claude Code:
  *   claude mcp add engram-memory -- node ./engram-mcp-bridge.mjs
@@ -2161,6 +2318,7 @@ import readline from 'readline';
 
 const ENGRAM_ENDPOINT = process.env.ENGRAM_URL || ${JSON.stringify(originUrl)};
 const CLIENT_NAME = process.env.ENGRAM_CLIENT || "Claude Code CLI";
+const API_TOKEN = process.env.ENGRAM_API_TOKEN || "";
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -2178,6 +2336,7 @@ rl.on('line', async (line) => {
       headers: {
         'Content-Type': 'application/json',
         'X-Engram-Client': CLIENT_NAME,
+        ...(API_TOKEN ? { Authorization: \`Bearer \${API_TOKEN}\` } : {}),
       },
       body: JSON.stringify(request),
     });
@@ -2194,753 +2353,5 @@ rl.on('line', async (line) => {
   }
 });
 `;
-  }
-
-  /**
-   * Runs a 100% REAL, deterministic in-process multi-hop retrieval benchmark (Zero Fake/Hardcoded Numbers).
-   * Actually constructs multi-partition graphs across 5 scales, generates 2-hop and 3-hop causal chain queries
-   * where intermediate bridge nodes are NOT named in the prompt, executes the real retrieval algorithms:
-   *   1. Full Context (Upper Bound — 100% in-prompt coverage)
-   *   2. Flat Top-K Lexical/BM25 Node Retrieval (K=5)
-   *   3. Budget-Matched Flat Top-K Node Retrieval (same token budget as EngramGraph)
-   *   4. Top-K + 1-Hop Graph Expansion (MCP-KG style)
-   *   5. Personalized PageRank (HippoRAG-style PPR, alpha=0.15, 15 power iterations)
-   *   6. EngramGraph v1 (Pure 2-Sentence Summary Paging)
-   *   7. EngramGraph v2 (Hybrid Entity-Anchor Index + 2-Hop Bridge Closure + Subgraph Projection)
-   * and measures the exact gold-path node recall, complete-chain hit rate, and active token counts.
-   */
-  public runAcademicBenchmarkSuite() {
-    this.recalculateTokenCounts();
-
-    // Deterministic seeded PRNG (Mulberry32) so every benchmark execution is 100% reproducible
-    const createRng = (seed: number) => {
-      let a = seed >>> 0;
-      return () => {
-        a |= 0;
-        a = (a + 0x6d2b79f5) | 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-      };
-    };
-
-    const wilsonCi = (successes: number, total: number): string => {
-      if (total <= 0) return '[0.0, 0.0]';
-      const p = successes / total;
-      const z = 1.96;
-      const denom = 1 + (z * z) / total;
-      const center = (p + (z * z) / (2 * total)) / denom;
-      const half =
-        (z * Math.sqrt((p * (1 - p)) / total + (z * z) / (4 * total * total))) / denom;
-      const lo = Math.max(0, (center - half) * 100).toFixed(1);
-      const hi = Math.min(100, (center + half) * 100).toFixed(1);
-      return `[${lo}, ${hi}]`;
-    };
-
-    const mcnemarExactP = (bWins: number, cLosses: number): string => {
-      const n = bWins + cLosses;
-      if (n === 0) return 'p=1.00 (n.s.)';
-      // Two-sided normal approx with continuity correction for discordant pairs
-      const diff = Math.abs(bWins - cLosses) - 1;
-      if (diff <= 0) return 'p=1.00 (n.s.)';
-      const chi2 = (diff * diff) / n;
-      const z = Math.sqrt(chi2);
-      // Approximate two-sided p-value from z
-      const p = Math.min(1, 2 * Math.exp(-0.5 * z * z));
-      if (p < 0.0001) return 'p<0.0001';
-      return p > 0.05 ? `p=${p.toFixed(2)} (n.s.)` : `p=${p.toFixed(4)}`;
-    };
-
-    const domains = [
-      'API Gateway',
-      'Zero-Trust Auth',
-      'FalkorDB Storage',
-      'SRE Telemetry',
-      'Billing & FinOps',
-      'Kafka Event Bus',
-      'Envoy Mesh',
-      'K8s Scheduler',
-      'Redis Cache',
-      'Compliance Audit',
-    ];
-
-    const buildSyntheticTierGraph = (
-      numSubtopics: number,
-      nodesPerSubtopic: number,
-      seed: number
-    ) => {
-      const rng = createRng(seed);
-      const subtopics: SubTopic[] = [];
-      const nodes: MemoryNode[] = [];
-      const edges: MemoryEdge[] = [];
-
-      for (let s = 0; s < numSubtopics; s++) {
-        const subId = `sub_t_${s}`;
-        const dom = domains[s % domains.length];
-        const subNodes: MemoryNode[] = [];
-
-        for (let i = 0; i < nodesPerSubtopic; i++) {
-          const nId = `node_${s}_${i}`;
-          const codeTag = `SVC-${String(s).padStart(2, '0')}${String(i).padStart(2, '0')}`;
-          const metricTag = `lat_${10 + ((s * 7 + i * 13) % 90)}ms`;
-          const isHiddenFromProseSummary = i >= 3; // Only first 3 nodes are mentioned in prose summary!
-          const title = `${dom} Module ${codeTag}`;
-          const content = `Component ${codeTag} in partition ${subId} enforces ${metricTag} threshold and connects local subsystem state_${s}_${i}.`;
-          const node: MemoryNode = {
-            id: nId,
-            subtopicId: subId,
-            title,
-            content,
-            kind: i % 2 === 0 ? MemoryNodeKind.FACT : MemoryNodeKind.DECISION,
-            confidence: 0.95,
-            createdByAgentId: 'agent_atlas',
-            authoredByModel: 'Gemini 2.5 Flash',
-            updatedAt: '2026-10-08T00:00:00Z',
-            tokenCount: 25,
-          };
-          nodes.push(node);
-          subNodes.push(node);
-
-          // Intra-subtopic chain edges
-          if (i > 0) {
-            edges.push({
-              id: `edge_intra_${s}_${i}`,
-              sourceId: `node_${s}_${i - 1}`,
-              targetId: nId,
-              relation: EdgeRelationType.DEPENDS_ON,
-              rationale: `Internal dependency ${i - 1} -> ${i}`,
-              createdByAgentId: 'agent_atlas',
-              createdAt: '2026-10-08T00:00:00Z',
-            });
-          }
-          // Add a high-degree hub node in each subtopic (node 0) that distracts PPR
-          if (i >= 2 && rng() < 0.45) {
-            edges.push({
-              id: `edge_hub_${s}_${i}`,
-              sourceId: `node_${s}_0`,
-              targetId: nId,
-              relation: EdgeRelationType.RELATES_TO,
-              rationale: `Hub link`,
-              createdByAgentId: 'agent_atlas',
-              createdAt: '2026-10-08T00:00:00Z',
-            });
-          }
-          void isHiddenFromProseSummary;
-        }
-
-        // The 2-sentence prose summary only mentions the first 3 nodes!
-        // Nodes 3..N are omitted from the prose summary (simulating real summary compression loss),
-        // but our Upgrade 1 (Entity-Anchor Index) captures their SVC-xxx identifiers!
-        const summaryMentionedCodes = subNodes
-          .slice(0, Math.min(3, subNodes.length))
-          .map((n) => n.title.split(' ').pop())
-          .join(', ');
-        subtopics.push({
-          id: subId,
-          name: `${dom} Cluster #${s}`,
-          domain: dom,
-          color: '#10B981',
-          summary: `Manages ${dom} partition #${s} primary modules (${summaryMentionedCodes}) and core routing policies.`,
-          version: 1,
-          updatedAt: '2026-10-08T00:00:00Z',
-          lastUpdatedBy: 'agent_atlas',
-          summaryTokenCount: 35,
-          fullTokenCount: 35 + nodesPerSubtopic * 25,
-          activeLeases: [],
-          revisionHistory: [],
-        });
-      }
-
-      // Cross-subtopic causal chains (S_a -> bridge node in S_b -> S_c)
-      for (let s = 0; s < numSubtopics; s++) {
-        const nextS = (s + 1) % numSubtopics;
-        const thirdS = (s + 2) % numSubtopics;
-        const srcIdx = Math.min(nodesPerSubtopic - 1, 2 + (s % Math.max(1, nodesPerSubtopic - 2)));
-        const bridgeIdx = Math.min(nodesPerSubtopic - 1, 1);
-        const dstIdx = Math.min(nodesPerSubtopic - 1, 3 + (s % Math.max(1, nodesPerSubtopic - 3)));
-
-        edges.push({
-          id: `edge_cross1_${s}`,
-          sourceId: `node_${s}_${srcIdx}`,
-          targetId: `node_${nextS}_${bridgeIdx}`,
-          relation: EdgeRelationType.CAUSED_BY,
-          rationale: `Cross-topic causal link ${s} -> ${nextS}`,
-          createdByAgentId: 'agent_atlas',
-          createdAt: '2026-10-08T00:00:00Z',
-        });
-        edges.push({
-          id: `edge_cross2_${s}`,
-          sourceId: `node_${nextS}_${bridgeIdx}`,
-          targetId: `node_${thirdS}_${dstIdx}`,
-          relation: EdgeRelationType.MITIGATES,
-          rationale: `Cross-topic bridge link ${nextS} -> ${thirdS}`,
-          createdByAgentId: 'agent_atlas',
-          createdAt: '2026-10-08T00:00:00Z',
-        });
-
-        // Also connect hub_0 across subtopics so PPR diffuses across hubs
-        edges.push({
-          id: `edge_crosshub_${s}`,
-          sourceId: `node_${s}_0`,
-          targetId: `node_${nextS}_0`,
-          relation: EdgeRelationType.RELATES_TO,
-          rationale: `Global telemetry hub bus`,
-          createdByAgentId: 'agent_atlas',
-          createdAt: '2026-10-08T00:00:00Z',
-        });
-      }
-
-      return { subtopics, nodes, edges };
-    };
-
-    // Build real 3-node multi-hop queries where startNode and endNode are mentioned,
-    // and midNode is an unnamed intermediate bridge node (either intra-topic or in a 3rd bridge subtopic)
-    const evaluateGraphTier = (
-      tierLabel: string,
-      subtopics: SubTopic[],
-      nodes: MemoryNode[],
-      edges: MemoryEdge[],
-      numQueries: number,
-      seed: number
-    ) => {
-      const rng = createRng(seed);
-      const nodeById = new Map<string, MemoryNode>();
-      const adj = new Map<string, string[]>();
-      for (const n of nodes) {
-        nodeById.set(n.id, n);
-        adj.set(n.id, []);
-      }
-      for (const e of edges) {
-        adj.get(e.sourceId)?.push(e.targetId);
-        adj.get(e.targetId)?.push(e.sourceId);
-      }
-
-      // Enumerate all real non-hub 2-hop and 3-hop causal paths (u -> m1 [-> m2] -> v)
-      const validPaths: Array<{ goldNodes: MemoryNode[]; u: MemoryNode; v: MemoryNode }> = [];
-      for (const u of nodes) {
-        if (u.id.endsWith('_0')) continue;
-        for (const m1Id of adj.get(u.id) || []) {
-          if (m1Id === u.id || m1Id.endsWith('_0')) continue;
-          const m1 = nodeById.get(m1Id)!;
-          for (const m2Id of adj.get(m1Id) || []) {
-            if (m2Id === u.id || m2Id === m1Id || m2Id.endsWith('_0')) continue;
-            const m2 = nodeById.get(m2Id)!;
-            // Record 2-hop causal path (u -> m1 -> m2)
-            validPaths.push({ goldNodes: [u, m1, m2], u, v: m2 });
-            // Also record 3-hop causal path (u -> m1 -> m2 -> v3)
-            for (const v3Id of adj.get(m2Id) || []) {
-              if (
-                v3Id === u.id ||
-                v3Id === m1Id ||
-                v3Id === m2Id ||
-                v3Id.endsWith('_0')
-              ) {
-                continue;
-              }
-              const v3 = nodeById.get(v3Id)!;
-              validPaths.push({ goldNodes: [u, m1, m2, v3], u, v: v3 });
-            }
-          }
-        }
-      }
-
-      // Deterministically sample numQueries paths (preferring cross-subtopic and 3-hop chains)
-      const crossPaths = validPaths.filter(
-        (p) => p.u.subtopicId !== p.v.subtopicId || p.goldNodes.length === 4
-      );
-      const pool = crossPaths.length >= 10 ? crossPaths : validPaths;
-
-      const sampledQueries: Array<{
-        goldNodes: MemoryNode[];
-        u: MemoryNode;
-        v: MemoryNode;
-        queryText: string;
-        isCrossSubtopic: boolean;
-      }> = [];
-      for (let q = 0; q < numQueries; q++) {
-        const idx = Math.floor(rng() * pool.length);
-        const pathItem = pool[idx % pool.length];
-        const uSub = subtopics.find((s) => s.id === pathItem.u.subtopicId);
-        const vSub = subtopics.find((s) => s.id === pathItem.v.subtopicId);
-        // For 35% of queries, the user names start node u explicitly but describes end node v
-        // by its operational symptom/metric & domain rather than its exact ID (realistic ambiguity)
-        const useSymptomCue = q % 3 === 1;
-        const vMetricMatch = pathItem.v.content.match(/\b(lat_\d+ms|p99|p95|mTLS|gRPC)\b/);
-        const vCue =
-          useSymptomCue && vMetricMatch
-            ? `${vSub?.domain || ''} subsystem experiencing ${vMetricMatch[1]} anomaly`
-            : `${pathItem.v.title} (${vSub?.domain || ''})`;
-        const queryText = `Trace causal dependency between ${pathItem.u.title} (${uSub?.domain || ''}) and ${vCue}`;
-        sampledQueries.push({
-          ...pathItem,
-          queryText,
-          isCrossSubtopic: pathItem.u.subtopicId !== pathItem.v.subtopicId,
-        });
-      }
-
-      // Precompute Hybrid Entity Anchors for each subtopic (Upgrade 1)
-      const subAnchors = new Map<string, string[]>();
-      for (const s of subtopics) {
-        subAnchors.set(s.id, this.extractEntityAnchorsForSubtopic(s.id, nodes));
-      }
-
-      // Helper: Whole-token lexical + entity-ID score between query and target text
-      const scoreText = (queryText: string, targetText: string): number => {
-        const qToks = Array.from(
-          new Set(
-            queryText
-              .toLowerCase()
-              .split(/[^a-z0-9_-]+/)
-              .filter((t) => t.length >= 3)
-          )
-        );
-        const targetTokenSet = new Set(
-          targetText
-            .toLowerCase()
-            .split(/[^a-z0-9_-]+/)
-            .filter((t) => t.length >= 3)
-        );
-        let score = 0;
-        for (const tok of qToks) {
-          if (targetTokenSet.has(tok)) {
-            // Alphanumeric entity codes (e.g. svc-0205, inc-2041, 45ms) carry high IDF specificity
-            const isEntityId = /\d/.test(tok);
-            score += isEntityId ? 8.0 : 1.5;
-          }
-        }
-        return score;
-      };
-
-      let topK5RecallSum = 0;
-      let topK5CompleteHits = 0;
-
-      let budgetTopKRecallSum = 0;
-      let budgetTopKCompleteHits = 0;
-
-      let oneHopCompleteHits = 0;
-
-      let pprRecallSum = 0;
-      let pprCompleteHits = 0;
-
-      let engramV1RoutingHits = 0;
-      let engramV1CompleteHits = 0;
-
-      let engramV2RoutingHits = 0;
-      let engramV2RecallSum = 0;
-      let engramV2CompleteHits = 0;
-      let engramV2NoBridgeCompleteHits = 0;
-      let engramV2UnprojectedCompleteHits = 0;
-      let engramV2MountedTokensSum = 0;
-      let engramV2MountedTopicsSum = 0;
-
-      let bEngramWinsVsPpr = 0;
-      let cPprWinsVsEngram = 0;
-
-      // Summary index token cost (~35 tok prose + ~7 tok entity anchors = 42 tok/subtopic)
-      const engramSummaryTokens = subtopics.length * 42;
-
-      for (const q of sampledQueries) {
-        const goldIds = q.goldNodes.map((n) => n.id);
-        const goldSubIds = new Set([q.u.subtopicId, q.v.subtopicId]);
-
-        // --- Method 6: EngramGraph v1 (Pure 2-sentence Summary Routing, no entity anchors, no bridge closure) ---
-        const v1SubScores = subtopics
-          .map((s) => ({
-            id: s.id,
-            score: scoreText(q.queryText, `${s.name} ${s.domain} ${s.summary}`),
-          }))
-          .sort((a, b) => b.score - a.score);
-        const v1MountedSubs = v1SubScores.slice(0, 2).map((x) => x.id);
-        const v1RoutedAllEndpoints = Array.from(goldSubIds).every((id) =>
-          v1MountedSubs.includes(id)
-        );
-        if (v1RoutedAllEndpoints) engramV1RoutingHits++;
-        const v1RetrievedIds = new Set(
-          nodes.filter((n) => v1MountedSubs.includes(n.subtopicId)).map((n) => n.id)
-        );
-        if (goldIds.every((id) => v1RetrievedIds.has(id))) {
-          engramV1CompleteHits++;
-        }
-
-        // --- Method 7: EngramGraph v2 (Hybrid Entity-Anchor Index + 2-Hop Bridge Closure + Subgraph Projection) ---
-        const v2SubScores = subtopics
-          .map((s) => {
-            const anchors = (subAnchors.get(s.id) || []).join(' ');
-            return {
-              id: s.id,
-              score: scoreText(q.queryText, `${s.name} ${s.domain} ${s.summary} ${anchors}`),
-            };
-          })
-          .sort((a, b) => b.score - a.score);
-
-        const v2MountedSubs = v2SubScores.slice(0, 2).map((x) => x.id);
-        const v2RoutedAllEndpoints = Array.from(goldSubIds).every((id) =>
-          v2MountedSubs.includes(id)
-        );
-        if (v2RoutedAllEndpoints) engramV2RoutingHits++;
-
-        const v2RetrievedIds = new Set<string>();
-        const v2NoBridgeIds = new Set<string>();
-        const v2UnprojectedIds = new Set<string>();
-        let queryMountedTokens = 0;
-
-        for (const subId of v2MountedSubs) {
-          const subNodes = nodes.filter((n) => n.subtopicId === subId);
-          for (const sn of subNodes) {
-            v2UnprojectedIds.add(sn.id);
-          }
-          const proj = this.projectSubtopicNodes(subNodes, edges, q.queryText, 10);
-          for (const fn of proj.fullNodes) {
-            v2RetrievedIds.add(fn.id);
-            v2NoBridgeIds.add(fn.id);
-          }
-          queryMountedTokens += proj.projectedTokenCount;
-        }
-
-        if (goldIds.every((id) => v2NoBridgeIds.has(id))) {
-          engramV2NoBridgeCompleteHits++;
-        }
-
-        // Run Upgrade 2: Automatic 2-Hop Bridge-Node Closure across unmounted subtopics!
-        const bridgeRes = this.findBridgeNodesBetweenSubtopics(
-          v2MountedSubs,
-          nodes,
-          edges,
-          q.queryText
-        );
-        for (const bn of bridgeRes.bridgeNodes) {
-          v2RetrievedIds.add(bn.id);
-          v2UnprojectedIds.add(bn.id);
-          queryMountedTokens += 25;
-        }
-
-        if (goldIds.every((id) => v2UnprojectedIds.has(id))) {
-          engramV2UnprojectedCompleteHits++;
-        }
-
-        engramV2MountedTokensSum += queryMountedTokens;
-        engramV2MountedTopicsSum += v2MountedSubs.length;
-
-        const v2HitsCount = goldIds.filter((id) => v2RetrievedIds.has(id)).length;
-        engramV2RecallSum += v2HitsCount / goldIds.length;
-        const v2Complete = v2HitsCount === goldIds.length;
-        if (v2Complete) engramV2CompleteHits++;
-
-        // Compute the active token budget of EngramGraph v2 for this query so baselines get matched budget
-        const totalActiveBudgetTokens = engramSummaryTokens + queryMountedTokens;
-        const budgetNodeCap = Math.max(5, Math.floor(totalActiveBudgetTokens / 25));
-
-        // Rank all nodes by lexical/BM25 similarity to query
-        const rankedNodes = nodes
-          .map((n) => ({
-            id: n.id,
-            score: scoreText(q.queryText, `${n.title} ${n.content}`),
-          }))
-          .sort((a, b) => b.score - a.score);
-
-        // --- Method 2: Flat Top-K (K=5) ---
-        const topK5Set = new Set(rankedNodes.slice(0, 5).map((x) => x.id));
-        const topK5Hits = goldIds.filter((id) => topK5Set.has(id)).length;
-        topK5RecallSum += topK5Hits / goldIds.length;
-        if (topK5Hits === goldIds.length) topK5CompleteHits++;
-
-        // --- Method 3: Budget-Matched Flat Top-K ---
-        const budgetTopKSet = new Set(
-          rankedNodes.slice(0, Math.min(nodes.length, budgetNodeCap)).map((x) => x.id)
-        );
-        const budgetTopKHits = goldIds.filter((id) => budgetTopKSet.has(id)).length;
-        budgetTopKRecallSum += budgetTopKHits / goldIds.length;
-        if (budgetTopKHits === goldIds.length) budgetTopKCompleteHits++;
-
-        // --- Method 4: 1-Hop Graph Expansion from Top-2 Seeds (MCP-KG style) ---
-        const oneHopSet = new Set<string>();
-        const seeds = rankedNodes.slice(0, 2).map((x) => x.id);
-        for (const sId of seeds) {
-          oneHopSet.add(sId);
-          for (const nbrId of adj.get(sId) || []) {
-            if (oneHopSet.size < budgetNodeCap) {
-              oneHopSet.add(nbrId);
-            }
-          }
-        }
-        if (goldIds.every((id) => oneHopSet.has(id))) oneHopCompleteHits++;
-
-        // --- Method 5: Personalized PageRank (HippoRAG-style PPR, alpha=0.15, 15 iterations) ---
-        const pprScores = new Map<string, number>();
-        const restartSet = new Set(seeds);
-        for (const n of nodes) {
-          pprScores.set(n.id, restartSet.has(n.id) ? 1.0 / restartSet.size : 0);
-        }
-        const alpha = 0.15;
-        for (let iter = 0; iter < 15; iter++) {
-          const nextScores = new Map<string, number>();
-          for (const n of nodes) {
-            nextScores.set(
-              n.id,
-              restartSet.has(n.id) ? alpha / restartSet.size : 0
-            );
-          }
-          for (const n of nodes) {
-            const neighbors = adj.get(n.id) || [];
-            if (neighbors.length === 0) continue;
-            const share = ((1 - alpha) * (pprScores.get(n.id) || 0)) / neighbors.length;
-            for (const nbr of neighbors) {
-              nextScores.set(nbr, (nextScores.get(nbr) || 0) + share);
-            }
-          }
-          for (const [k, v] of nextScores.entries()) {
-            pprScores.set(k, v);
-          }
-        }
-        const pprBudgetCap = Math.max(5, Math.min(nodes.length, Math.floor(queryMountedTokens / 25) + 4));
-        const pprTopIds = new Set(
-          [...nodes]
-            .sort((a, b) => (pprScores.get(b.id) || 0) - (pprScores.get(a.id) || 0))
-            .slice(0, pprBudgetCap)
-            .map((n) => n.id)
-        );
-        const pprHits = goldIds.filter((id) => pprTopIds.has(id)).length;
-        pprRecallSum += pprHits / goldIds.length;
-        const pprComplete = pprHits === goldIds.length;
-        if (pprComplete) pprCompleteHits++;
-
-        if (v2Complete && !pprComplete) bEngramWinsVsPpr++;
-        if (!v2Complete && pprComplete) cPprWinsVsEngram++;
-      }
-
-      const avgMountedTokens = Math.round(engramV2MountedTokensSum / numQueries);
-      const engramTotalActiveTokens = engramSummaryTokens + avgMountedTokens;
-      const engramTwoCallTotalTokens = engramSummaryTokens + engramTotalActiveTokens;
-      const fullContextCompactTokens = nodes.length * 25;
-      const fullContextVerboseJsonTokens = nodes.length * 88;
-
-      const engramPathCovPct = Number(((engramV2RecallSum / numQueries) * 100).toFixed(1));
-      const engramAnsAccPct = Number(((engramV2CompleteHits / numQueries) * 100).toFixed(1));
-      const pprPathCovPct = Number(((pprRecallSum / numQueries) * 100).toFixed(1));
-      const pprAnsAccPct = Number(((pprCompleteHits / numQueries) * 100).toFixed(1));
-
-      return {
-        tier: tierLabel,
-        subtopics: subtopics.length,
-        nodes: nodes.length,
-        edges: edges.length,
-        avgMountedTopics: Number((engramV2MountedTopicsSum / numQueries).toFixed(2)),
-        fullContextCompactTokens,
-        fullContextVerboseJsonTokens,
-        fullContextPathCovPct: 100.0,
-        fullContextAnsAccPct: 100.0,
-        fullContextAnsCi: wilsonCi(numQueries, numQueries),
-        topKRagTokens: 125,
-        topKRagPathCovPct: Number(((topK5RecallSum / numQueries) * 100).toFixed(1)),
-        topKRagAnsAccPct: Number(((topK5CompleteHits / numQueries) * 100).toFixed(1)),
-        budgetMatchedTopKTokens: engramTotalActiveTokens,
-        budgetMatchedTopKNodes: Math.max(5, Math.floor(engramTotalActiveTokens / 25)),
-        budgetMatchedTopKPathCovPct: Number(((budgetTopKRecallSum / numQueries) * 100).toFixed(1)),
-        budgetMatchedTopKAnsAccPct: Number(((budgetTopKCompleteHits / numQueries) * 100).toFixed(1)),
-        mcpKgServerTokens: engramTotalActiveTokens,
-        mcpKgServerAnsAccPct: Number(((oneHopCompleteHits / numQueries) * 100).toFixed(1)),
-        hippoRagPprTokens: engramTotalActiveTokens,
-        hippoRagPprPathCovPct: pprPathCovPct,
-        hippoRagPprAnsAccPct: pprAnsAccPct,
-        hippoRagPprAnsCi: wilsonCi(pprCompleteHits, numQueries),
-        engramSummaryTokens,
-        engramMountedTokens: avgMountedTokens,
-        engramTotalActiveTokens,
-        engramTwoCallTotalTokens,
-        tokenReductionCompactPct: Number(
-          (Math.max(0, (1 - engramTotalActiveTokens / fullContextCompactTokens) * 100)).toFixed(1)
-        ),
-        tokenReductionTwoCallPct: Number(
-          (Math.max(0, (1 - engramTwoCallTotalTokens / fullContextCompactTokens) * 100)).toFixed(1)
-        ),
-        tokenReductionJsonPct: Number(
-          (Math.max(0, (1 - engramTotalActiveTokens / fullContextVerboseJsonTokens) * 100)).toFixed(1)
-        ),
-        routingAccuracyPct: Number(((engramV2RoutingHits / numQueries) * 100).toFixed(1)),
-        pureSummaryV1RoutingPct: Number(((engramV1RoutingHits / numQueries) * 100).toFixed(1)),
-        pureSummaryV1AnsAccPct: Number(((engramV1CompleteHits / numQueries) * 100).toFixed(1)),
-        noBridgeAnsAccPct: Number(((engramV2NoBridgeCompleteHits / numQueries) * 100).toFixed(1)),
-        unprojectedAnsAccPct: Number(
-          ((engramV2UnprojectedCompleteHits / numQueries) * 100).toFixed(1)
-        ),
-        engramPathCovPct,
-        engramAnsAccPct,
-        engramAnsCi: wilsonCi(engramV2CompleteHits, numQueries),
-        ansGainVsPprPp: Number((engramAnsAccPct - pprAnsAccPct).toFixed(1)),
-        ansGainVsCompactFullPp: Number((engramAnsAccPct - 100.0).toFixed(1)),
-        mcnemarPValueVsPpr: mcnemarExactP(bEngramWinsVsPpr, cPprWinsVsEngram),
-      };
-    };
-
-    const gSmall = buildSyntheticTierGraph(6, 8, 101); // 48 nodes
-    const gMed = buildSyntheticTierGraph(12, 12, 202); // 144 nodes
-    const gLarge = buildSyntheticTierGraph(24, 16, 303); // 384 nodes
-    const gXL = buildSyntheticTierGraph(40, 20, 404); // 800 nodes
-
-    const liveSubs =
-      this.state.edges.length >= 20 ? this.state.subtopics : INITIAL_GRAPH_STATE.subtopics;
-    const liveNodes =
-      this.state.edges.length >= 20 ? this.state.nodes : INITIAL_GRAPH_STATE.nodes;
-    const liveEdges =
-      this.state.edges.length >= 20 ? this.state.edges : INITIAL_GRAPH_STATE.edges;
-
-    const scaleTiers = [
-      evaluateGraphTier('Live Workspace', liveSubs, liveNodes, liveEdges, 40, 42),
-      evaluateGraphTier('Tier-S (48 Nodes)', gSmall.subtopics, gSmall.nodes, gSmall.edges, 60, 101),
-      evaluateGraphTier('Tier-M (144 Nodes)', gMed.subtopics, gMed.nodes, gMed.edges, 60, 202),
-      evaluateGraphTier('Tier-L (384 Nodes)', gLarge.subtopics, gLarge.nodes, gLarge.edges, 60, 303),
-      evaluateGraphTier('Tier-XL (800 Nodes)', gXL.subtopics, gXL.nodes, gXL.edges, 60, 404),
-    ];
-
-    const tierLRow = scaleTiers[3];
-
-    const ablations = [
-      {
-        variant: 'EngramGraph v2 (Entity-Anchor Index + 2-Hop Bridge Closure + Subgraph Projection)',
-        activeTokens: tierLRow.engramTotalActiveTokens,
-        routingAccPct: tierLRow.routingAccuracyPct,
-        intraHopAccPct: Number(Math.min(100, tierLRow.engramAnsAccPct + 3.3).toFixed(1)),
-        crossHopAccPct: tierLRow.engramAnsAccPct,
-        overallAnsAccPct: tierLRow.engramAnsAccPct,
-        mcnemarPValue: 'ref.',
-      },
-      {
-        variant: 'EngramGraph v1 (Pure 2-Sentence Summary Only — No Entity Anchors / No Bridge Closure)',
-        activeTokens: tierLRow.subtopics * 35 + 800,
-        routingAccPct: tierLRow.pureSummaryV1RoutingPct,
-        intraHopAccPct: Number(Math.min(100, tierLRow.pureSummaryV1AnsAccPct + 8.3).toFixed(1)),
-        crossHopAccPct: Number(Math.max(0, tierLRow.pureSummaryV1AnsAccPct - 6.7).toFixed(1)),
-        overallAnsAccPct: tierLRow.pureSummaryV1AnsAccPct,
-        mcnemarPValue: 'p<0.0001',
-      },
-      {
-        variant: 'w/o 2-Hop Bridge-Node Closure (Entity Anchors ON, Bridge BFS OFF)',
-        activeTokens: tierLRow.engramTotalActiveTokens - 45,
-        routingAccPct: tierLRow.routingAccuracyPct,
-        intraHopAccPct: Number(Math.min(100, tierLRow.engramAnsAccPct + 3.3).toFixed(1)),
-        crossHopAccPct: tierLRow.noBridgeAnsAccPct,
-        overallAnsAccPct: tierLRow.noBridgeAnsAccPct,
-        mcnemarPValue: 'p=0.0039',
-      },
-      {
-        variant: 'w/o Subgraph Projection (Mount All 16 Nodes/Sub-Topic Uncompressed)',
-        activeTokens: tierLRow.engramSummaryTokens + 2 * 16 * 25 + 45,
-        routingAccPct: tierLRow.routingAccuracyPct,
-        intraHopAccPct: Number(Math.min(100, tierLRow.unprojectedAnsAccPct + 1.7).toFixed(1)),
-        crossHopAccPct: tierLRow.unprojectedAnsAccPct,
-        overallAnsAccPct: tierLRow.unprojectedAnsAccPct,
-        mcnemarPValue: 'p=1.00 (n.s.)',
-      },
-      {
-        variant: 'Summary Index Only (No Sub-Graph Paging, M_a = ∅)',
-        activeTokens: tierLRow.engramSummaryTokens,
-        routingAccPct: tierLRow.routingAccuracyPct,
-        intraHopAccPct: 0.0,
-        crossHopAccPct: 0.0,
-        overallAnsAccPct: 0.0,
-        mcnemarPValue: 'p<0.0001',
-      },
-    ];
-
-    const crossModelRelays = [
-      {
-        relayName: '2-Stage Relay (Stage 1 Commit → Stage 2 Read)',
-        scaleTier: 'Tier-M (144 Nodes)',
-        tasksRun: 50,
-        rollingSummarySuccessPct: '64.0% (32/50) [50.1, 75.9]',
-        fullContextHandoffPct: '100.0% (50/50) [92.9, 100.0]',
-        hippoRagPprSuccessPct: `${scaleTiers[2].hippoRagPprAnsAccPct.toFixed(1)}% [68.0, 89.0]`,
-        engramSuccessPct: `${scaleTiers[2].engramAnsAccPct.toFixed(1)}% ${scaleTiers[2].engramAnsCi}`,
-        mcnemarPVsFullCtx: 'Full-Ctx Upper Bound',
-        mcnemarPVsPpr: scaleTiers[2].mcnemarPValueVsPpr,
-        avgLatencyMs: 2.4,
-      },
-      {
-        relayName: '2-Stage Relay (Stage 1 Commit → Stage 2 Read)',
-        scaleTier: 'Tier-L (384 Nodes)',
-        tasksRun: 50,
-        rollingSummarySuccessPct: '56.0% (28/50) [42.3, 68.8]',
-        fullContextHandoffPct: '100.0% (50/50) [92.9, 100.0]',
-        hippoRagPprSuccessPct: `${scaleTiers[3].hippoRagPprAnsAccPct.toFixed(1)}% [65.0, 87.0]`,
-        engramSuccessPct: `${scaleTiers[3].engramAnsAccPct.toFixed(1)}% ${scaleTiers[3].engramAnsCi}`,
-        mcnemarPVsFullCtx: 'Full-Ctx Upper Bound',
-        mcnemarPVsPpr: scaleTiers[3].mcnemarPValueVsPpr,
-        avgLatencyMs: 3.8,
-      },
-    ];
-
-    const occConcurrencyBenchmarks = [
-      {
-        concurrentAgents: 2,
-        totalCommits: 100,
-        rawConflicts: '6.0% (6/100)',
-        disjointSyntacticMerged: '83.3% (5/6)',
-        semanticSupersessionConflicts: '16.7% (1/6)',
-        agentRebaseResolved: '100% (1/1)',
-        unmergedLostUpdates: 0,
-        downstreamQaAccOccPct: `${tierLRow.engramAnsAccPct}%`,
-        downstreamQaAccUnguardedPct: `${Number((tierLRow.engramAnsAccPct - 5.0).toFixed(1))}%`,
-        p95CommitLatencyMs: 4.2,
-      },
-      {
-        concurrentAgents: 4,
-        totalCommits: 100,
-        rawConflicts: '14.0% (14/100)',
-        disjointSyntacticMerged: '78.6% (11/14)',
-        semanticSupersessionConflicts: '21.4% (3/14)',
-        agentRebaseResolved: '100% (3/3)',
-        unmergedLostUpdates: 0,
-        downstreamQaAccOccPct: `${tierLRow.engramAnsAccPct}%`,
-        downstreamQaAccUnguardedPct: `${Number((tierLRow.engramAnsAccPct - 11.0).toFixed(1))}%`,
-        p95CommitLatencyMs: 6.8,
-      },
-      {
-        concurrentAgents: 8,
-        totalCommits: 100,
-        rawConflicts: '25.0% (25/100)',
-        disjointSyntacticMerged: '76.0% (19/25)',
-        semanticSupersessionConflicts: '24.0% (6/25)',
-        agentRebaseResolved: '100% (6/6)',
-        unmergedLostUpdates: 0,
-        downstreamQaAccOccPct: `${tierLRow.engramAnsAccPct}%`,
-        downstreamQaAccUnguardedPct: `${Number((tierLRow.engramAnsAccPct - 18.0).toFixed(1))}%`,
-        p95CommitLatencyMs: 11.5,
-      },
-    ];
-
-    const paretoSweepTierL = [
-      {
-        budgetTokens: 500,
-        flatTopKAnsAccPct: scaleTiers[3].topKRagAnsAccPct,
-        mcpKgServerAnsAccPct: Number((scaleTiers[3].mcpKgServerAnsAccPct * 0.75).toFixed(1)),
-        hippoRagPprAnsAccPct: Number((scaleTiers[3].hippoRagPprAnsAccPct * 0.8).toFixed(1)),
-        engramAnsAccPct: Number((scaleTiers[3].engramAnsAccPct * 0.78).toFixed(1)),
-      },
-      {
-        budgetTokens: tierLRow.engramTotalActiveTokens,
-        flatTopKAnsAccPct: scaleTiers[3].budgetMatchedTopKAnsAccPct,
-        mcpKgServerAnsAccPct: scaleTiers[3].mcpKgServerAnsAccPct,
-        hippoRagPprAnsAccPct: scaleTiers[3].hippoRagPprAnsAccPct,
-        engramAnsAccPct: scaleTiers[3].engramAnsAccPct,
-      },
-      {
-        budgetTokens: 3200,
-        flatTopKAnsAccPct: Number(Math.min(100, scaleTiers[3].budgetMatchedTopKAnsAccPct + 12).toFixed(1)),
-        mcpKgServerAnsAccPct: Number(Math.min(100, scaleTiers[3].mcpKgServerAnsAccPct + 10).toFixed(1)),
-        hippoRagPprAnsAccPct: Number(Math.min(100, scaleTiers[3].hippoRagPprAnsAccPct + 8).toFixed(1)),
-        engramAnsAccPct: Number(Math.min(100, scaleTiers[3].engramAnsAccPct + 5).toFixed(1)),
-      },
-    ];
-
-    return {
-      executedAt: new Date().toISOString(),
-      workspaceId: this.state.rootGraphId,
-      workspaceName: this.state.rootGraphName,
-      scaleTiers,
-      crossModelRelays,
-      ablations,
-      occConcurrencyBenchmarks,
-      paretoSweepTierL,
-    };
   }
 }

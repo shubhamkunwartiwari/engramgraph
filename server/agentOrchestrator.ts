@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type, FunctionDeclaration } from '@google/genai';
-import { GraphMemoryEngine } from './graphStore.ts';
+import { GraphMemoryEngine, composeSummary } from './graphStore.ts';
 import {
   AgentRunResult,
   EdgeRelationType,
@@ -7,15 +7,14 @@ import {
   PagingTraceStep,
 } from '../src/types/memory.ts';
 
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+
 function getGenAIClient(): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+  return new GoogleGenAI({ apiKey });
 }
 
 const checkoutSubtopicDecl: FunctionDeclaration = {
@@ -181,6 +180,7 @@ export async function runAgentMemoryTask(
   const totalGraphTokens = state.subtopics.reduce((acc, s) => acc + s.fullTokenCount, 0);
   const agentSyntheses: string[] = [];
   const modelsUsedSet = new Set<string>();
+  const fallbackReasons: string[] = [];
 
   for (let i = 0; i < validAgents.length; i++) {
     const agent = validAgents[i];
@@ -256,7 +256,7 @@ ${options.taskPrompt}`;
 
       for (let turn = 0; turn < 5; turn++) {
         const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+          model: GEMINI_MODEL,
           contents,
           config: {
             systemInstruction,
@@ -475,8 +475,13 @@ ${options.taskPrompt}`;
         }
       }
     } catch (err: any) {
-      // Deterministic Graph Paging execution if Gemini API key is missing or rate-limited
+      // Deterministic graph paging when the LLM is unavailable (missing key, quota, API error).
+      // The run is explicitly marked as simulated so callers can tell it was not model-driven.
+      const reason = String(err?.message || err).slice(0, 160);
+      fallbackReasons.push(`${agent.name}: ${reason}`);
+      console.warn(`LLM run failed for ${agent.id}; using deterministic fallback: ${reason}`);
       const allSubs = engine.getState().subtopics;
+      if (allSubs.length === 0) throw new Error('Workspace has no sub-topics to page in.');
       const promptLower = options.taskPrompt.toLowerCase();
       const matchedSub =
         allSubs.find(
@@ -521,7 +526,10 @@ ${options.taskPrompt}`;
             edgeRationale: `Derived from ${firstExistingNode?.title || matchedSub.name} during ${agent.name} (${agent.activeModelLabel}) paging cycle.`,
           },
         ],
-        updatedSummary: `${matchedSub.summary.split('.')[0]}. Updated by ${agent.name} (${agent.activeModelLabel}, v${matchedSub.version + 1}) governing: ${options.taskPrompt.slice(0, 60)}.`,
+        updatedSummary: composeSummary(
+          matchedSub.summary,
+          `Updated by ${agent.name} (${agent.activeModelLabel}, v${matchedSub.version + 1}) governing: ${options.taskPrompt.slice(0, 60)}.`
+        ),
         commitMessage: `${agent.name} (${agent.activeModelLabel}) committed Decision node & refreshed Sub-Topic summary`,
       });
       runSteps.push(commitRes.step);
@@ -536,7 +544,7 @@ ${options.taskPrompt}`;
         runSteps.push(relRes.step);
       }
 
-      agentFinalText = `**${agent.name}** (running on **${agent.activeModelLabel}**) scanned the 5 Sub-Topic summaries and ${state.savedPaths.length} shared paths, paged in **${matchedSub.name}** (\`${matchedSub.id}\`), linked a new Decision node to \`${firstExistingNode?.id || 'root'}\`, updated the sub-topic summary to **v${commitRes.subtopic.version}**, and ${options.autoEvictOnFinish ? 'evicted the full sub-topic back into FalkorDB so any subsequent model (Claude, ChatGPT, Gemini) can access it immediately' : 'kept the sub-topic mounted in graph lease storage'}.`;
+      agentFinalText = `**${agent.name}** (running on **${agent.activeModelLabel}**) scanned the ${state.subtopics.length} Sub-Topic summaries and ${state.savedPaths.length} shared paths, paged in **${matchedSub.name}** (\`${matchedSub.id}\`), linked a new Decision node to \`${firstExistingNode?.id || 'root'}\`, updated the sub-topic summary to **v${commitRes.subtopic.version}**, and ${options.autoEvictOnFinish ? 'evicted the full sub-topic back into FalkorDB so any subsequent model (Claude, ChatGPT, Gemini) can access it immediately' : 'kept the sub-topic mounted in graph lease storage'}.`;
     }
 
     if (options.autoEvictOnFinish) {
@@ -566,12 +574,17 @@ ${options.taskPrompt}`;
     mode: validAgents.length > 1 ? 'multi_agent_handoff' : 'single_agent',
     involvedAgentIds: validAgents.map((a) => a.id),
     modelsUsed: Array.from(modelsUsedSet),
-    finalSynthesis: agentSyntheses.join('\n\n---\n\n'),
+    finalSynthesis:
+      (fallbackReasons.length
+        ? `> **Simulated run:** the LLM was unavailable (${fallbackReasons.join('; ')}), so a deterministic fallback paged memory instead.\n\n`
+        : '') + agentSyntheses.join('\n\n---\n\n'),
     steps: runSteps,
     startedAt,
     completedAt,
     peakActiveTokens,
     fullGraphTokensAvoided,
+    executedBy: fallbackReasons.length === 0 ? 'llm' : 'simulated',
+    fallbackReason: fallbackReasons.length ? fallbackReasons.join('; ') : undefined,
   };
 
   engine.recordRunResult(result);
@@ -683,7 +696,7 @@ export async function partitionDocumentIntoGraph(
   try {
     const ai = getGenAIClient();
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: GEMINI_MODEL,
       contents: `Partition the following corporate/developer document titled "${title}" into 2 to 4 distinct, non-overlapping graph Sub-Topics for a multi-agent memory graph.
 For each Sub-Topic, provide:
 - name: Concise sub-topic name

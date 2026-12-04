@@ -135,6 +135,8 @@ export interface SubTopicSummaryRevision {
   authoredByModel: string;
   updatedAt: string;
   commitNote: string;
+  /** Node ids (and '__summary__') this revision modified; used for optimistic concurrency control. */
+  touchedKeys?: string[];
 }
 
 export interface SubTopic {
@@ -241,6 +243,9 @@ export interface AgentRunResult {
   completedAt: string;
   peakActiveTokens: number;
   fullGraphTokensAvoided: number;
+  /** 'simulated' means the LLM was unavailable and the deterministic fallback paged memory instead. */
+  executedBy?: 'llm' | 'simulated';
+  fallbackReason?: string;
 }
 
 export type IdeClientType =
