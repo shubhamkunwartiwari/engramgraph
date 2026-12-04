@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { runAcademicBenchmarkSuite } from '../server/realBenchmarkRunner.ts';
 import { renderMarkdownTables } from '../src/utils/benchmarkTables.ts';
-import { generateLatexPaper } from '../src/utils/researchPaperGenerator.ts';
+import { generateLatexPaper } from './paperGenerator.ts';
 import { OFFICIAL_PAPER_DOI, OFFICIAL_AUTHOR_ORCID } from '../src/utils/paperMeta.ts';
 
 const outDir = path.resolve(process.cwd(), 'results');

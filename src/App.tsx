@@ -46,15 +46,7 @@ import {
   BookOpen,
   Sun,
   Moon,
-  GraduationCap,
 } from 'lucide-react';
-import BenchmarkReport from './components/BenchmarkReport.tsx';
-import {
-  AcademicBenchmarkSuiteResult,
-  DEFAULT_BENCHMARK_RESULT,
-  OFFICIAL_PAPER_BIBTEX,
-  generateLatexPaper,
-} from './utils/researchPaperGenerator.ts';
 import {
   loadBrowserFallbackState,
   resetBrowserFallbackState,
@@ -76,7 +68,7 @@ import {
   browserHandleMcp,
 } from './utils/clientGraphFallback.ts';
 
-type ActiveView = 'home' | 'readme' | 'paper' | 'workflows' | 'builder' | 'sdk' | 'activity';
+type ActiveView = 'home' | 'readme' | 'workflows' | 'builder' | 'sdk' | 'activity';
 
 const QUICK_EXAMPLES = [
   {
@@ -194,14 +186,6 @@ export default function App() {
   const [copiedSdk, setCopiedSdk] = useState(false);
   const [liveApiResponse, setLiveApiResponse] = useState<string | null>(null);
 
-  // Published Research Paper State
-  const [benchmarkData, setBenchmarkData] = useState<AcademicBenchmarkSuiteResult>(
-    DEFAULT_BENCHMARK_RESULT
-  );
-  const [benchmarkIsSnapshot, setBenchmarkIsSnapshot] = useState(true);
-  const [copiedBibtex, setCopiedBibtex] = useState(false);
-  const [copiedV2Tex, setCopiedV2Tex] = useState(false);
-
   // Modals
   const [isNewSubtopicOpen, setIsNewSubtopicOpen] = useState<boolean>(false);
   const [mutateModalSubtopicId, setMutateModalSubtopicId] = useState<string | null>(null);
@@ -239,15 +223,6 @@ export default function App() {
 
   useEffect(() => {
     fetchGraphState();
-    fetch('/api/benchmark')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d) {
-          setBenchmarkData(d);
-          setBenchmarkIsSnapshot(false);
-        }
-      })
-      .catch(() => {});
   }, [fetchGraphState]);
 
   const availableModels = useMemo(() => {
@@ -1077,17 +1052,6 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
           </button>
           <button
             type="button"
-            onClick={() => setActiveView('paper')}
-            className={`py-1 transition-colors whitespace-nowrap ${
-              activeView === 'paper'
-                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:opacity-80'
-            }`}
-          >
-            Research Paper
-          </button>
-          <button
-            type="button"
             onClick={() => setActiveView('workflows')}
             className={`py-1 transition-colors whitespace-nowrap ${
               activeView === 'workflows'
@@ -1190,7 +1154,6 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
               {[
                 { id: 'home', label: 'Graph Home', icon: Compass },
                 { id: 'readme', label: 'README & Guide', icon: BookOpen },
-                { id: 'paper', label: 'Research Paper', icon: GraduationCap },
                 { id: 'workflows', label: 'Workflows', icon: GitBranch },
                 { id: 'builder', label: 'Models & Agents', icon: Cpu },
                 { id: 'sdk', label: 'Claude Code & Codex', icon: Code2 },
@@ -1630,187 +1593,6 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
                 </div>
               </div>
             </div>
-          )}
-
-          {/* VIEW 2.5: PUBLISHED RESEARCH PAPER READER */}
-          {activeView === 'paper' && benchmarkData && (
-            <article className="space-y-6 max-w-5xl mx-auto">
-              {/* Academic Paper Title, Author Header & External Links */}
-              <div className="rounded-3xl theme-surface p-7 sm:p-9 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold text-emerald-500">
-                    <span>Published Research Preprint</span>
-                    <span className="opacity-40">•</span>
-                    <a
-                      href="https://doi.org/10.5281/zenodo.23250573"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline hover:opacity-80 font-mono"
-                    >
-                      DOI: 10.5281/zenodo.23250573
-                    </a>
-                    <span className="opacity-40">•</span>
-                    <a
-                      href="https://orcid.org/0009-0004-8262-7647"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline hover:opacity-80 font-mono"
-                    >
-                      ORCID: 0009-0004-8262-7647
-                    </a>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href="https://doi.org/10.5281/zenodo.23250573"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="bubble-emerald inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold"
-                    >
-                      Zenodo Preprint (DOI)
-                    </a>
-                    <a
-                      href="https://github.com/shubhamkunwartiwari/engramgraph"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="bubble-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold"
-                    >
-                      GitHub Repository
-                    </a>
-                    <a
-                      href="https://orcid.org/0009-0004-8262-7647"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="bubble-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold"
-                    >
-                      Author ORCID
-                    </a>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(OFFICIAL_PAPER_BIBTEX);
-                        } catch {
-                          const ta = document.createElement('textarea');
-                          ta.value = OFFICIAL_PAPER_BIBTEX;
-                          ta.style.position = 'fixed';
-                          ta.style.opacity = '0';
-                          document.body.appendChild(ta);
-                          ta.focus();
-                          ta.select();
-                          document.execCommand('copy');
-                          document.body.removeChild(ta);
-                        }
-                        setCopiedBibtex(true);
-                        setTimeout(() => setCopiedBibtex(false), 2000);
-                      }}
-                      className="bubble-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold"
-                    >
-                      {copiedBibtex ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          Copied BibTeX
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5 text-emerald-500" />
-                          Cite Paper (BibTeX)
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <h1 className="text-xl sm:text-3xl font-bold leading-tight">
-                  When Does Sub-Graph Paging Help? An Empirical Comparison of Full-Context, Top-K, Personalized PageRank, and Summary-Indexed Graph Memory for Multi-Agent Systems
-                </h1>
-
-                <div className="pt-2 border-t border-slate-500/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs theme-text-secondary">
-                  <div>
-                    <span className="font-bold theme-text-primary">Shubham Kunwar Tiwary</span> — Department of Artificial Intelligence and Data Science
-                  </div>
-                  <div className="font-mono">
-                    shubhamkunwartiwari@gmail.com
-                  </div>
-                </div>
-
-                <p className="text-xs sm:text-sm theme-text-secondary leading-relaxed">
-                  Abstract, findings and the LaTeX source are generated from the benchmark results below (use “Generate LaTeX” to export them), so they cannot drift from the code.
-                </p>
-              </div>
-
-              <BenchmarkReport data={benchmarkData} isSnapshot={benchmarkIsSnapshot} />
-
-              {/* Section 5 & External Links / Citation */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-7 rounded-3xl theme-surface p-6 space-y-4">
-                  <div className="space-y-2">
-                    <h2 className="text-base font-bold">Limitations</h2>
-                    <p className="text-xs sm:text-sm theme-text-secondary leading-relaxed">
-                      See the methodology notes above: graphs are synthetic, tokens are modelled, and no LLM is called.
-                    </p>
-                  </div>
-
-                  <div className="space-y-2 pt-2 border-t border-slate-500/15">
-                    <h2 className="text-base font-bold">References</h2>
-                    <ol className="space-y-1 text-xs theme-text-muted list-decimal pl-4 pt-1">
-                      <li>C. Packer et al., &ldquo;MemGPT: Towards LLMs as Operating Systems,&rdquo; <em>arXiv:2310.08560</em>, 2023 (and Letta Shared Memory Blocks, 2024–2025).</li>
-                      <li>D. Edge et al., &ldquo;From Local to Global: A Graph RAG Approach to Query-Focused Summarization,&rdquo; <em>arXiv:2404.16130</em>, 2024.</li>
-                      <li>P. Sarthi et al., &ldquo;RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval,&rdquo; in <em>Proc. ICLR</em>, 2024.</li>
-                      <li>B. J. Guti&eacute;rrez et al., &ldquo;HippoRAG: Neurobiologically Inspired Long-Term Memory for LLMs,&rdquo; in <em>Proc. NeurIPS</em>, 2024.</li>
-                      <li>Z. Guo et al., &ldquo;LightRAG: Simple and Fast Retrieval-Augmented Generation,&rdquo; <em>arXiv:2410.05779</em>, 2024.</li>
-                      <li>P. Chhikara et al., &ldquo;Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory,&rdquo; <em>arXiv:2504.19413</em>, 2025.</li>
-                      <li>P. Rasmussen et al., &ldquo;Zep: A Temporal Knowledge Graph Architecture for Agent Memory,&rdquo; <em>arXiv:2501.13956</em>, 2025.</li>
-                      <li>N. F. Liu et al., &ldquo;Lost in the Middle: How Language Models Use Long Contexts,&rdquo; <em>TACL</em>, vol. 12, pp. 157–173, 2024.</li>
-                      <li>C.-P. Hsieh et al., &ldquo;RULER: What&apos;s the Real Context Size of Your Long-Context Language Models?&rdquo; in <em>Proc. COLM</em>, 2024.</li>
-                      <li>A. Modarressi et al., &ldquo;NoLiMa: Long-Context Evaluation Beyond Literal Matching,&rdquo; <em>arXiv:2502.05167</em>, 2025.</li>
-                      <li>Anthropic, &ldquo;Model Context Protocol (MCP) Reference Knowledge Graph Memory Server,&rdquo; 2024.</li>
-                    </ol>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-5 rounded-3xl theme-surface p-6 space-y-4 h-fit">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-base font-bold">External Links & Citation</h2>
-                    <span className="text-xs font-mono text-emerald-500">DOI: 10.5281/zenodo.23250573</span>
-                  </div>
-
-                  <div className="space-y-2 text-xs">
-                    <a
-                      href="https://doi.org/10.5281/zenodo.23250573"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between rounded-2xl theme-elevated px-4 py-3 font-semibold hover:border-emerald-500/60 transition-all"
-                    >
-                      <span>Zenodo Preprint & Dataset Archive</span>
-                      <span className="font-mono text-emerald-500">10.5281/zenodo.23250573 ↗</span>
-                    </a>
-                    <a
-                      href="https://github.com/shubhamkunwartiwari/engramgraph"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between rounded-2xl theme-elevated px-4 py-3 font-semibold hover:border-emerald-500/60 transition-all"
-                    >
-                      <span>GitHub Source Code & Benchmark Suite</span>
-                      <span className="font-mono text-emerald-500">github.com ↗</span>
-                    </a>
-                    <a
-                      href="https://orcid.org/0009-0004-8262-7647"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between rounded-2xl theme-elevated px-4 py-3 font-semibold hover:border-emerald-500/60 transition-all"
-                    >
-                      <span>Author ORCID Profile</span>
-                      <span className="font-mono text-emerald-500">0009-0004-8262-7647 ↗</span>
-                    </a>
-                  </div>
-
-                  <pre className="rounded-2xl theme-elevated p-4 font-mono text-xs overflow-x-auto leading-relaxed">
-                    {OFFICIAL_PAPER_BIBTEX}
-                  </pre>
-                </div>
-              </div>
-            </article>
           )}
 
           {/* VIEW 3: CUSTOM MULTI-AGENT WORKFLOW BUILDER & RUNNER */}
