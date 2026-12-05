@@ -14,6 +14,7 @@ Latest release (v4.2.0) archived under DOI [`10.5281/zenodo.23250573`](https://d
 - **OCC is implemented** in `mutateSubtopicGraph` via `baseVersion` (409 on overlap, auto-merge otherwise); previously only the benchmark's hardcoded table claimed it.
 - **Build:** `npm install` no longer fails (esbuild peer conflict); one npm lockfile; multi-stage Dockerfile using `npm ci`; `npm run lint` passes (client fallback types fixed).
 - **Security:** bearer-token auth on mutating routes, same-origin CORS by default, Cypher values escaped, unknown model ids rejected, workspace import validated, bridge-script comment/origin sanitised, no internal error messages leaked, LLM routes rate-limited.
+- **Website:** replaced the Research Paper view with a plain-language "Paper Explained" page whose numbers are read from `results/benchmark.json`; removed the old client-side benchmark report and paper generator from the web UI; the paper generator now lives in `scripts/` and `npm run benchmark` still regenerates `PAPER.tex`.
 - **Tests:** API integration tests cover auth, CORS, 404s, OCC 409s and import validation; the hub-node id convention is now a single documented helper; the dev-only wildcard CORS was removed.
 - **Persistence:** corrupt state files are backed up instead of overwritten, writes are atomic, runtime data is no longer tracked in git, repeated FalkorDB write failures flip the UI to "disconnected".
 

@@ -1,5 +1,5 @@
-import type { AcademicBenchmarkSuiteResult, BenchmarkScaleRow } from '../types/benchmark.ts';
-import snapshot from '../../results/benchmark.json';
+import type { AcademicBenchmarkSuiteResult, BenchmarkScaleRow } from '../src/types/benchmark.ts';
+import snapshot from '../results/benchmark.json';
 import {
   latexAblationTable,
   latexAccuracyTable,
@@ -7,8 +7,8 @@ import {
   latexParetoTable,
   latexTokenTable,
   tierL,
-} from './benchmarkTables.ts';
-import { OFFICIAL_AUTHOR_ORCID, OFFICIAL_PAPER_DOI } from './paperMeta.ts';
+} from '../src/utils/benchmarkTables.ts';
+import { OFFICIAL_AUTHOR_ORCID, OFFICIAL_PAPER_DOI } from '../src/utils/paperMeta.ts';
 
 export type {
   AcademicBenchmarkSuiteResult,
@@ -16,7 +16,7 @@ export type {
   BenchmarkScaleRow,
   OccConcurrencyRow,
   ParetoPointRow,
-} from '../types/benchmark.ts';
+} from '../src/types/benchmark.ts';
 export { OFFICIAL_AUTHOR_ORCID, OFFICIAL_PAPER_DOI };
 
 export const OFFICIAL_PAPER_BIBTEX = `@misc{tiwary2026engramgraph,
