@@ -14,6 +14,7 @@ import {
   SUPPORTED_AGENT_MODELS,
 } from './types/memory.ts';
 import { HierarchicalGraphCanvas } from './components/HierarchicalGraphCanvas.tsx';
+import PaperExplainer from './components/PaperExplainer.tsx';
 import {
   NewSubtopicModal,
   MutateSubtopicModal,
@@ -44,6 +45,7 @@ import {
   Check,
   Download,
   BookOpen,
+  GraduationCap,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -68,7 +70,7 @@ import {
   browserHandleMcp,
 } from './utils/clientGraphFallback.ts';
 
-type ActiveView = 'home' | 'readme' | 'workflows' | 'builder' | 'sdk' | 'activity';
+type ActiveView = 'home' | 'readme' | 'paper' | 'workflows' | 'builder' | 'sdk' | 'activity';
 
 const QUICK_EXAMPLES = [
   {
@@ -1052,6 +1054,17 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
           </button>
           <button
             type="button"
+            onClick={() => setActiveView('paper')}
+            className={`py-1 transition-colors whitespace-nowrap ${
+              activeView === 'paper'
+                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
+                : 'hover:opacity-80'
+            }`}
+          >
+            Paper Explained
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveView('workflows')}
             className={`py-1 transition-colors whitespace-nowrap ${
               activeView === 'workflows'
@@ -1154,6 +1167,7 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
               {[
                 { id: 'home', label: 'Graph Home', icon: Compass },
                 { id: 'readme', label: 'README & Guide', icon: BookOpen },
+                { id: 'paper', label: 'Paper Explained', icon: GraduationCap },
                 { id: 'workflows', label: 'Workflows', icon: GitBranch },
                 { id: 'builder', label: 'Models & Agents', icon: Cpu },
                 { id: 'sdk', label: 'Claude Code & Codex', icon: Code2 },
@@ -1594,6 +1608,9 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
               </div>
             </div>
           )}
+
+          {/* VIEW 2.5: PAPER EXPLAINER (plain-language summary, numbers from results/benchmark.json) */}
+          {activeView === 'paper' && <PaperExplainer />}
 
           {/* VIEW 3: CUSTOM MULTI-AGENT WORKFLOW BUILDER & RUNNER */}
           {activeView === 'workflows' && (
