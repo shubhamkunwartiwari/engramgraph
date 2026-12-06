@@ -14,6 +14,7 @@ import {
   SUPPORTED_AGENT_MODELS,
 } from './types/memory.ts';
 import { HierarchicalGraphCanvas } from './components/HierarchicalGraphCanvas.tsx';
+import AppSkeleton from './components/AppSkeleton.tsx';
 import PaperExplainer from './components/PaperExplainer.tsx';
 import {
   NewSubtopicModal,
@@ -115,7 +116,6 @@ export default function App() {
 
   const [state, setState] = useState<GraphMemoryState | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [selectedAgentId, setSelectedAgentId] = useState<string>('agent_atlas');
@@ -138,7 +138,7 @@ export default function App() {
   const [customModelProvider, setCustomModelProvider] =
     useState<ModelProvider>('Self-Hosted vLLM / Ollama');
   const [customModelRoute, setCustomModelRoute] = useState('http://localhost:11434/v1');
-  const [customModelBudget, setCustomModelBudget] = useState(8192);
+  const customModelBudget = 8192;
 
   // Custom Agent Form State
   const [newAgentName, setNewAgentName] = useState('');
@@ -178,12 +178,9 @@ export default function App() {
     'claude_code' | 'openai_codex' | 'cursor_vscode' | 'typescript' | 'python'
   >('claude_code');
   const [simIdeClient, setSimIdeClient] = useState<IdeClientType>('Claude Code CLI');
-  const [mcpCommitTitle, setMcpCommitTitle] = useState(
-    'Enforce 150ms gRPC circuit breaker in payment gateway'
-  );
-  const [mcpCommitContent, setMcpCommitContent] = useState(
-    'Added envoy retry policy and verified zero-loss lease handoff from IDE session.'
-  );
+  const mcpCommitTitle = 'Enforce 150ms gRPC circuit breaker in payment gateway';
+  const mcpCommitContent =
+    'Added envoy retry policy and verified zero-loss lease handoff from IDE session.';
   const [isCallingMcp, setIsCallingMcp] = useState(false);
   const [copiedSdk, setCopiedSdk] = useState(false);
   const [liveApiResponse, setLiveApiResponse] = useState<string | null>(null);
@@ -213,11 +210,9 @@ export default function App() {
       }
       const data = (await res.json()) as GraphMemoryState;
       setState(data);
-      setError(null);
     } catch {
       const fallback = loadBrowserFallbackState();
       setState(fallback);
-      setError(null);
     } finally {
       setLoading(false);
     }
@@ -875,23 +870,16 @@ export default function App() {
     triggerToast(`Downloaded ${filename}.`);
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen theme-app flex items-center justify-center p-6">
-        <div className="w-full max-w-sm space-y-3 rounded-3xl theme-surface p-6">
-          <div className="h-4 w-36 bg-emerald-500/20 animate-pulse rounded-full" />
-          <div className="h-3 w-full bg-slate-500/15 animate-pulse rounded-full" />
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <AppSkeleton />;
 
-  if (error || !state || !activeAgent) {
+  if (!state || !activeAgent) {
     return (
       <div className="min-h-screen theme-app flex items-center justify-center p-6">
         <div className="max-w-md rounded-3xl theme-surface p-6 space-y-4">
-          <h1 className="text-base font-bold">Graph Engine Offline</h1>
-          <p className="text-xs theme-text-secondary">{error}</p>
+          <h1 className="text-base font-bold">Couldn’t load a workspace</h1>
+          <p className="text-xs theme-text-secondary">
+            The graph engine didn’t return a usable workspace. Check that the server is running and try again.
+          </p>
           <button
             type="button"
             onClick={fetchGraphState}
