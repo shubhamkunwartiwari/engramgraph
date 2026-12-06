@@ -161,3 +161,39 @@
 .bubble-rose:active:not(:disabled) {
   transform: translateY(1px);
 }
+
+/* ---------- Loading skeleton (shared by index.html's pre-hydration shell and <AppSkeleton />) ---------- */
+.sk-app { min-height: 100vh; display: flex; flex-direction: column; background-color: var(--bg-app); color: var(--text-primary); }
+.sk-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px; background-color: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+.sk-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sk-header .sk-row:last-child .sk-pill:first-child { display: none; }
+.sk-nav { display: none; gap: 28px; }
+.sk-body { flex: 1; display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 1440px; margin: 0 auto; padding: 16px; }
+.sk-aside { display: none; }
+.sk-main { flex: 1; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.sk-card { background-color: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 24px; box-shadow: var(--shadow-card); padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.sk-card--canvas { flex: 1; min-height: 340px; background-color: var(--bg-canvas); }
+.sk-bar, .sk-pill, .sk-dot, .sk-tile {
+  background-color: var(--border-subtle);
+  background-image: linear-gradient(90deg, transparent 0%, var(--accent-soft) 50%, transparent 100%);
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  background-position: 120% 0;
+  animation: sk-shimmer 1.6s ease-in-out infinite;
+}
+.sk-bar { height: 12px; border-radius: 9999px; }
+.sk-bar--lg { height: 22px; }
+.sk-pill { height: 32px; width: 84px; border-radius: 9999px; }
+.sk-dot { width: 28px; height: 28px; border-radius: 8px; flex: none; }
+.sk-tile { height: 56px; border-radius: 16px; }
+.sk-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes sk-shimmer { to { background-position: -120% 0; } }
+@media (min-width: 640px) { .sk-header .sk-row:last-child .sk-pill:first-child { display: block; } }
+@media (min-width: 768px) { .sk-nav { display: flex; } }
+@media (min-width: 1024px) {
+  .sk-body { flex-direction: row; padding: 24px; }
+  .sk-aside { display: flex; flex-direction: column; gap: 10px; width: 255px; flex: none; align-self: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-bar, .sk-pill, .sk-dot, .sk-tile { animation: none; background-image: none; }
+}

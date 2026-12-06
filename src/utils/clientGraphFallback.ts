@@ -5,7 +5,6 @@ import {
   EdgeRelationType,
   GraphMemoryState,
   IdeClientType,
-  MemoryEdge,
   MemoryNode,
   MemoryNodeKind,
   ModelDescriptor,
