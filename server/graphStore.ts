@@ -28,6 +28,13 @@ import {
 } from './initialGraphData.ts';
 
 /** Escapes a value as a single-quoted Cypher string literal (backslashes, quotes and control chars). */
+let idCounter = 0;
+/** Process-unique id suffix: time + monotonic counter + random, so same-millisecond creations never collide. */
+function uniqueSuffix(): string {
+  idCounter = (idCounter + 1) % 1679616;
+  return `${Date.now().toString(36).slice(-4)}${idCounter.toString(36).padStart(2, '0')}${Math.random().toString(36).slice(2, 4)}`;
+}
+
 export function cypherString(value: unknown): string {
   const raw = String(value ?? '')
     .replace(/\\/g, '\\\\')
@@ -1332,7 +1339,7 @@ export class GraphMemoryEngine {
 
     if (params.newNodes && Array.isArray(params.newNodes)) {
       for (const item of params.newNodes) {
-        const nodeId = `node_${params.subtopicId.replace('sub_', '')}_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 4)}`;
+        const nodeId = `node_${params.subtopicId.replace('sub_', '')}_${uniqueSuffix()}`;
         const newNode: MemoryNode = {
           id: nodeId,
           subtopicId: subtopic.id,
@@ -1352,7 +1359,7 @@ export class GraphMemoryEngine {
           const targetNode = this.state.nodes.find((n) => n.id === item.connectToNodeId);
           if (targetNode) {
             const newEdge: MemoryEdge = {
-              id: `edge_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+              id: `edge_${uniqueSuffix()}`,
               sourceId: newNode.id,
               targetId: item.connectToNodeId,
               relation: item.relationType || EdgeRelationType.RELATES_TO,
