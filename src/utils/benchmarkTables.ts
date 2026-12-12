@@ -110,7 +110,7 @@ function table(caption: string, label: string, cols: string, header: string[], r
 
 export function latexAccuracyTable(r: AcademicBenchmarkSuiteResult): string {
   return table(
-    'Complete-chain accuracy $\\mathrm{Acc}_{\\mathrm{chain}}$ (every node of the gold causal chain is in the context), computed by \\texttt{server/realBenchmarkRunner.ts}. Budget-matched methods receive the same tokens as EngramGraph v2 on each query; p-values are exact McNemar tests of v2 against the named baseline.',
+    'Complete-chain accuracy $\\mathrm{Acc}_{\\mathrm{chain}}$ (every node of the gold causal chain is in the context), computed by \\texttt{backend/src/benchmark.rs}. Budget-matched methods receive the same tokens as EngramGraph v2 on each query; p-values are exact McNemar tests of v2 against the named baseline.',
     'tab:accuracy',
     '|l|c|c|c|c|c|c|c|c|c|',
     ['\\textbf{Tier}', '$N$', 'Flat Top-5', 'Budget Top-$K$', '1-Hop', 'Budget PPR', 'v1', '\\textbf{v2} [95\\% CI]', '$p$ vs PPR', '$p$ vs Top-$K$'],
