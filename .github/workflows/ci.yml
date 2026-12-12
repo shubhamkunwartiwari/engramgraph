@@ -12,11 +12,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: cargo test
+      - run: cargo run --release --bin benchmark
       - name: Benchmark results are up to date
-        run: |
-          npm run benchmark
-          git diff --exit-code -- results PAPER.tex README.md
+        run: git diff --exit-code -- results PAPER.tex README.md

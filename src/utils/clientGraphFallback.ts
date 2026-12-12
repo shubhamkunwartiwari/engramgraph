@@ -19,7 +19,7 @@ import {
   DEFAULT_WORKFLOWS,
   estimateTokens,
   INITIAL_GRAPH_STATE,
-} from '../../server/initialGraphData.ts';
+} from '../../shared/initial-graph.ts';
 
 const STORAGE_KEY = 'engram_browser_graph_state_v1';
 
@@ -250,7 +250,7 @@ export function browserSwitchAgentModel(
     activeModel: model.label,
     phase: 'MODEL_HOT_SWAP',
     summary: `Hot-swapped ${agent.name} from ${prevLabel} → ${model.label} with 0 token re-ingestion.`,
-    detail: `Graph state remains externalized in FalkorDB; ${agent.mountedSubtopicIds.length} active lease(s) preserved.`,
+    detail: `Graph state remains externalized in the graph database; ${agent.mountedSubtopicIds.length} active lease(s) preserved.`,
     cypherQuery: `MATCH (a:Agent {id: '${agent.id}'}) SET a.activeModelId = '${model.id}', a.activeModelLabel = '${model.label}'`,
     activeTokensBefore: before,
     activeTokensAfter: before,
@@ -436,7 +436,7 @@ export function browserRunAgentTask(payload: {
     const rel = browserReleaseSubtopic(
       primaryAgent.id,
       targetSub.id,
-      'Auto-evicted sub-topic back to FalkorDB after task completion'
+      'Auto-evicted sub-topic back to the graph database after task completion'
     );
     steps.push(rel.step);
     state = rel.state;

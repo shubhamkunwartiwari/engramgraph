@@ -262,7 +262,7 @@ export const AgentWorkingMemoryInspector: React.FC<AgentWorkingMemoryInspectorPr
         </div>
 
         <div className="p-3">
-          <div className="text-[11px] text-slate-400">Saved in FalkorDB</div>
+          <div className="text-[11px] text-slate-400">Saved in the graph database</div>
           <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-sky-400">
             {tokenMetrics.compressionSavingsPct}% <span className="text-xs font-normal text-slate-400">saved</span>
           </div>
@@ -280,7 +280,7 @@ export const AgentWorkingMemoryInspector: React.FC<AgentWorkingMemoryInspectorPr
               01. Mounted Sub-Topics in {activeAgent.name} ({activeAgent.activeModelLabel})
             </h3>
             <p className="text-[11px] text-slate-400">
-              Preserved across model switches until explicitly released back into FalkorDB.
+              Preserved across model switches until explicitly released back into the graph database.
             </p>
           </div>
           <span className="font-mono text-xs tabular-nums text-slate-400">

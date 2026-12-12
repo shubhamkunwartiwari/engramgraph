@@ -19,7 +19,7 @@ import PaperExplainer from './components/PaperExplainer.tsx';
 import {
   NewSubtopicModal,
   MutateSubtopicModal,
-  FalkorConfigDrawer,
+  DatabaseConfigDrawer,
   IngestDocumentModal,
   NewWorkspaceModal,
 } from './components/ModalsAndDrawers.tsx';
@@ -188,7 +188,7 @@ export default function App() {
   // Modals
   const [isNewSubtopicOpen, setIsNewSubtopicOpen] = useState<boolean>(false);
   const [mutateModalSubtopicId, setMutateModalSubtopicId] = useState<string | null>(null);
-  const [isFalkorDrawerOpen, setIsFalkorDrawerOpen] = useState<boolean>(false);
+  const [isDatabaseDrawerOpen, setIsDatabaseDrawerOpen] = useState<boolean>(false);
   const [isIngestModalOpen, setIsIngestModalOpen] = useState<boolean>(false);
   const [isNewWorkspaceOpen, setIsNewWorkspaceOpen] = useState<boolean>(false);
   const [expandedStepId, setExpandedStepId] = useState<string | null>(null);
@@ -411,7 +411,7 @@ export default function App() {
         body: JSON.stringify({
           agentId,
           subtopicId,
-          reason: 'Returned sub-topic back into FalkorDB graph storage',
+          reason: 'Returned sub-topic back into graph storage',
         }),
       });
       const contentType = res.headers.get('content-type') || '';
@@ -425,7 +425,7 @@ export default function App() {
       const data = browserReleaseSubtopic(
         agentId,
         subtopicId,
-        'Returned sub-topic back into FalkorDB graph storage'
+        'Returned sub-topic back into graph storage'
       );
       setState(data.state);
       triggerToast(`Sent [${data.subtopic?.name || subtopicId}] back into the graph.`);
@@ -754,11 +754,11 @@ export default function App() {
     }
   };
 
-  const handleConnectFalkor = async (url: string, graphName: string) => {
-    const res = await fetch('/api/falkordb/connect', {
+  const handleConnectDatabase = async (url: string) => {
+    const res = await fetch('/api/db/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, graphName }),
+      body: JSON.stringify({ url }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Connection failed');
@@ -909,7 +909,7 @@ MCP Server Endpoint: ${originUrl}/api/mcp
 1. **Summary First**: At the start of any coding task, call \`engram_get_index\` to inspect the ${state.subtopics.length} Sub-Topic summaries and shared multi-hop paths. Do NOT load all sub-topics at once.
 2. **On-Demand Checkout**: Call \`engram_checkout_subtopic\` with \`subtopicId\` ONLY for the specific sub-topic relevant to the files you are editing.
 3. **Commit Decisions Back**: After making architectural or code changes, call \`engram_commit_memory\` to record new Facts/Decisions/Procedures and refresh the sub-topic summary.
-4. **Release Context**: Call \`engram_release_subtopic\` as soon as you finish using a sub-topic so it returns to FalkorDB and keeps your context window lean.`;
+4. **Release Context**: Call \`engram_release_subtopic\` as soon as you finish using a sub-topic so it returns to the graph database and keeps your context window lean.`;
 
   const codexAgentsMdContent = `# AGENTS.md — OpenAI Codex CLI & Multi-Agent Graph Memory Protocol
 Workspace: ${state.rootGraphName} (\`${state.rootGraphId}\`)
@@ -920,7 +920,7 @@ Live Graph Endpoint: ${originUrl}
 - **Step 1 (Index Scan)**: Run \`engram_get_index\` (or \`GET ${originUrl}/api/v1/index?agentId=${activeAgent.id}\`) to read the lightweight sub-topic summary directory and shared reasoning paths.
 - **Step 2 (Page-In Sub-Topic)**: Run \`engram_checkout_subtopic\` (\`POST ${originUrl}/api/v1/checkout\`) for the target sub-topic (e.g. \`${sampleSubId}\`) before modifying related modules.
 - **Step 3 (Update Graph)**: Commit new architectural decisions or bug root-causes via \`engram_commit_memory\` (\`POST ${originUrl}/api/graph/mutate\`).
-- **Step 4 (Page-Out Release)**: Evict the sub-topic back to FalkorDB via \`engram_release_subtopic\` (\`POST ${originUrl}/api/v1/release\`) when done so Claude Code, Cursor, or GPT-4o can immediately inherit the updated state.`;
+- **Step 4 (Page-Out Release)**: Evict the sub-topic back to the graph database via \`engram_release_subtopic\` (\`POST ${originUrl}/api/v1/release\`) when done so Claude Code, Cursor, or GPT-4o can immediately inherit the updated state.`;
 
   const sdkSnippets: Record<
     'claude_code' | 'openai_codex' | 'cursor_vscode' | 'typescript' | 'python',
@@ -951,7 +951,7 @@ curl -sL "${originUrl}/api/ide/engram-mcp-bridge.mjs?origin=${encodeURIComponent
     cursor_vscode: `// Save as .cursor/mcp.json (Cursor) or .vscode/mcp.json (VS Code)
 {
   "mcpServers": {
-    "engram-falkordb-memory": {
+    "engram-graph-memory": {
       "command": "node",
       "args": ["./engram-mcp-bridge.mjs"],
       "env": {
@@ -991,7 +991,7 @@ index = requests.get(f"{ENGRAM_URL}/api/v1/index", params={"agentId": AGENT_ID})
 # 2. Pull Sub-Topic on demand
 sub = requests.post(f"{ENGRAM_URL}/api/v1/checkout", json={"agentId": AGENT_ID, "subtopicId": "${sampleSubId}"}).json()
 
-# 3. Release back to FalkorDB
+# 3. Release back to the graph database
 requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtopicId": "${sampleSubId}"})`,
   };
 
@@ -1280,11 +1280,11 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
               </button>
               <button
                 type="button"
-                onClick={() => setIsFalkorDrawerOpen(true)}
+                onClick={() => setIsDatabaseDrawerOpen(true)}
                 className="bubble-btn flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold"
               >
                 <Database className="w-3.5 h-3.5 text-emerald-500" />
-                FalkorDB
+                Database
               </button>
             </div>
           </div>
@@ -1474,7 +1474,7 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
                   How EngramGraph Works & How to Use It
                 </h1>
                 <p className="text-sm theme-text-secondary max-w-2xl leading-relaxed">
-                  EngramGraph gives all your AI agents and IDEs (Claude Code, OpenAI Codex, Cursor, ChatGPT, and Gemini) a single shared FalkorDB memory graph—so agents only load the exact sub-topic bubble they need and never lose context when you switch models.
+                  EngramGraph gives all your AI agents and IDEs (Claude Code, OpenAI Codex, Cursor, ChatGPT, and Gemini) a single shared graph-database memory—so agents only load the exact sub-topic bubble they need and never lose context when you switch models.
                 </p>
               </div>
 
@@ -2202,7 +2202,7 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
               <div>
                 <h2 className="text-base font-bold">Cypher & Model Switch Log</h2>
                 <p className="text-xs theme-text-secondary">
-                  Click any row to view the exact FalkorDB Cypher query executed.
+                  Click any row to view the exact Cypher query executed.
                 </p>
               </div>
 
@@ -2243,7 +2243,7 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
                           <p className="text-xs theme-text-secondary">{step.detail}</p>
                           <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-500">
                             <Terminal className="w-3 h-3" />
-                            <span>FalkorDB Cypher Query</span>
+                            <span>Cypher Query</span>
                           </div>
                           <pre className="rounded-2xl theme-surface p-3.5 font-mono text-[11px] overflow-x-auto">
                             {step.cypherQuery}
@@ -2276,11 +2276,11 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
         onMutateSubtopic={handleMutateSubtopic}
       />
 
-      <FalkorConfigDrawer
-        isOpen={isFalkorDrawerOpen}
+      <DatabaseConfigDrawer
+        isOpen={isDatabaseDrawerOpen}
         state={state}
-        onClose={() => setIsFalkorDrawerOpen(false)}
-        onConnectFalkor={handleConnectFalkor}
+        onClose={() => setIsDatabaseDrawerOpen(false)}
+        onConnectDatabase={handleConnectDatabase}
         onResetGraph={handleResetGraph}
       />
 

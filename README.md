@@ -12,7 +12,7 @@
 
 ## Overview
 
-This repository contains the reference implementation of EngramGraph (a sub-topic-partitioned graph memory with write leases and optimistic concurrency control), a deterministic benchmark suite (`server/realBenchmarkRunner.ts`), and an interactive workspace. The benchmark compares six ways of assembling context for multi-hop causal questions over a software-engineering memory graph, under one token model (25 tokens per node in compact serialization):
+This repository contains the reference implementation of EngramGraph (a sub-topic-partitioned graph memory with write leases and optimistic concurrency control), a deterministic benchmark suite (`backend/src/benchmark.rs`), and an interactive workspace. The benchmark compares six ways of assembling context for multi-hop causal questions over a software-engineering memory graph, under one token model (25 tokens per node in compact serialization):
 
 Full context, flat Top-5, budget-matched Top-K, budget-matched 1-hop expansion, budget-matched Personalized PageRank (HippoRAG-style), and EngramGraph v1/v2 (summary-indexed sub-graph paging).
 
@@ -28,7 +28,7 @@ Every number below is produced by running the code (`npm run benchmark`) and is 
 
 ### Limitations (please read before citing)
 
-- Graphs are **synthetic**, produced by the generator in `server/realBenchmarkRunner.ts`. Results characterise the methods on this generator, not real codebases.
+- Graphs are **synthetic**, produced by the generator in `backend/src/benchmark.rs`. Results characterise the methods on this generator, not real codebases.
 - The prose summary of each sub-topic is built to name only its first three modules, and entity anchors are built to cover every node. v1's failure and v2's recovery are therefore partly a property of that design.
 - Retrieval scoring is lexical; no LLM is called. Accuracy means every node of the gold causal chain is present in the assembled context, not that a model answered correctly.
 - Retrieval code skips hub nodes by an id convention (`*_0`) that matches the synthetic generator.
@@ -109,8 +109,8 @@ Every number below is produced by running the code (`npm run benchmark`) and is 
 ```bash
 npm ci                 # exact dependency versions from package-lock.json
 npm run benchmark      # re-runs everything, rewrites results/, PAPER.tex and the tables above
-npm test               # unit tests (statistics, OCC, benchmark determinism)
-npm run lint           # type check
+npm test               # Rust tests (cargo test) and the skeleton test
+npm run lint           # TypeScript check (frontend) and cargo check
 npm run build          # production frontend build
 ```
 
@@ -120,17 +120,20 @@ The benchmark is seeded and has no I/O or network access, so repeated runs are b
 
 ```bash
 cp .env.example .env     # set GEMINI_API_KEY to enable the real LLM agents
-npm run dev              # http://localhost:3000
+cargo run --bin engramgraph-server   # Rust API on http://localhost:3000
+npm run dev              # UI on http://localhost:5173, proxies /api to :3000
+
+npm run build && npm start   # production: one process serves the built UI and the API on $PORT
 ```
 
 | Variable | Purpose |
 | :-- | :-- |
 | `GEMINI_API_KEY` | Enables LLM-backed agents. Without it runs are marked `simulated`. |
-| `GEMINI_MODEL` | Model id for agents (default set in `server/agentOrchestrator.ts`). |
+| `GEMINI_MODEL` | Model id for agents (default set in `backend/src/agent.rs`). |
 | `ENGRAM_API_TOKEN` | Bearer token required for every state-changing `/api` request. **Required in production**; without it (and without `ENGRAM_ALLOW_UNAUTHENTICATED=true`) mutations return 503. |
 | `ENGRAM_CORS_ORIGINS` | Comma-separated origins allowed cross-origin. Same-origin only by default. |
 | `ENGRAM_DATA_DIR` | Where workspace state is persisted (default `./data`, git-ignored; `/tmp` on Vercel, which is **not durable**). |
-| `FALKORDB_URL` | Optional FalkorDB connection for live graph mirroring. |
+| `DATABASE_URL` | Optional database that mirrors the graph: `postgres://`, `mysql://` or `sqlite://`. It is the only durable store on serverless hosts such as Vercel. |
 
 ### Concurrency control
 

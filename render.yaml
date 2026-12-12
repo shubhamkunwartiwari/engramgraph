@@ -1,14 +1,16 @@
 services:
   - type: web
     name: engramgraph
-    runtime: node
+    runtime: docker
     plan: free
-    buildCommand: npm ci && npm run build
-    startCommand: npm run start
+    dockerfilePath: ./Dockerfile
     envVars:
+      # Kept: the Rust server reads NODE_ENV for its production guard (mutations need ENGRAM_API_TOKEN).
       - key: NODE_ENV
         value: production
       - key: ENGRAM_API_TOKEN
         sync: false
       - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
         sync: false

@@ -17,6 +17,10 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // The API is the Rust server (`npm start` or `cargo run --bin engramgraph-server`, port 3000).
+      proxy: {
+        '/api': 'http://localhost:3000',
+      },
     },
   };
 });

@@ -1,0 +1,75 @@
+[package]
+name = "engramgraph"
+version = "4.2.0"
+edition = "2021"
+description = "EngramGraph multi-agent graph memory engine (Rust port of the TypeScript engine)"
+license = "MIT"
+publish = false
+
+# Root manifest: the Rust engine lives in backend/ and the Vercel handlers in api/. src/ is the frontend
+# (Vite), so target discovery is explicit and nothing is picked up implicitly.
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+name = "engramgraph"
+path = "backend/src/lib.rs"
+
+[[bin]]
+name = "engramgraph-server"
+path = "backend/src/main.rs"
+
+[[bin]]
+name = "benchmark"
+path = "backend/src/bin/benchmark.rs"
+
+# Vercel Rust function for /api/* (see vercel.json and api/index.rs).
+[[bin]]
+name = "api-index"
+path = "api/index.rs"
+
+[[test]]
+name = "api"
+path = "backend/tests/api.rs"
+
+[[test]]
+name = "benchmark"
+path = "backend/tests/benchmark.rs"
+
+[[test]]
+name = "db"
+path = "backend/tests/db.rs"
+
+[[test]]
+name = "engine"
+path = "backend/tests/engine.rs"
+
+[[test]]
+name = "occ"
+path = "backend/tests/occ.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = { version = "2", features = ["serde"] }
+thiserror = "2"
+icu_collator = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+regex = "1"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["fs"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["any", "runtime-tokio", "sqlite", "postgres", "mysql", "tls-rustls-ring", "macros"] }
+dotenvy = "0.15.7"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "query", "blocking"] }
+vercel_runtime = { version = "2.4", features = ["axum"] }
+
+[profile.release]
+debug = false
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros"] }
