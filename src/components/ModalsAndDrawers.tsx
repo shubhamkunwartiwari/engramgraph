@@ -372,25 +372,24 @@ export const MutateSubtopicModal: React.FC<MutateSubtopicModalProps> = ({
   );
 };
 
-interface FalkorConfigDrawerProps {
+interface DatabaseConfigDrawerProps {
   isOpen: boolean;
   state: GraphMemoryState;
   onClose: () => void;
-  onConnectFalkor: (url: string, graphName: string) => Promise<void>;
+  onConnectDatabase: (url: string) => Promise<void>;
   onResetGraph: () => Promise<void>;
 }
 
-export const FalkorConfigDrawer: React.FC<FalkorConfigDrawerProps> = ({
+export const DatabaseConfigDrawer: React.FC<DatabaseConfigDrawerProps> = ({
   isOpen,
   state,
   onClose,
-  onConnectFalkor,
+  onConnectDatabase,
   onResetGraph,
 }) => {
   const [url, setUrl] = useState(
-    state.falkorConnected ? state.falkorEndpoint : 'redis://localhost:6379'
+    state.dbConnected ? state.dbEndpoint : 'redis://localhost:6379'
   );
-  const [graphName, setGraphName] = useState('engram_multi_agent_memory');
   const [cypherScript, setCypherScript] = useState('');
   const [copied, setCopied] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -414,8 +413,8 @@ export const FalkorConfigDrawer: React.FC<FalkorConfigDrawerProps> = ({
     setConnecting(true);
     setStatusMsg(null);
     try {
-      await onConnectFalkor(url.trim(), graphName.trim());
-      setStatusMsg('Connected and synced graph to FalkorDB!');
+      await onConnectDatabase(url.trim());
+      setStatusMsg('Connected and synced graph to the database!');
     } catch (err: any) {
       setStatusMsg(err?.message || 'Using built-in persistent Cypher engine');
     } finally {
@@ -435,7 +434,7 @@ export const FalkorConfigDrawer: React.FC<FalkorConfigDrawerProps> = ({
         <div className="flex items-center justify-between border-b border-slate-500/15 px-6 py-4">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-emerald-500" />
-            <h3 className="text-sm font-bold">FalkorDB Connection & Cypher Export</h3>
+            <h3 className="text-sm font-bold">Database Connection & Cypher Export</h3>
           </div>
           <button
             type="button"
@@ -451,24 +450,13 @@ export const FalkorConfigDrawer: React.FC<FalkorConfigDrawerProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium theme-text-secondary mb-1">
-                  FalkorDB Endpoint URI
+                  Database URL
                 </label>
                 <input
                   type="text"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
-                  placeholder="redis://localhost:6379"
-                  className="w-full rounded-2xl theme-elevated px-3.5 py-2 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium theme-text-secondary mb-1">
-                  Graph Namespace
-                </label>
-                <input
-                  type="text"
-                  value={graphName}
-                  onChange={(e) => setGraphName(e.target.value)}
+                  placeholder="postgres://user:pass@localhost:5432/engram"
                   className="w-full rounded-2xl theme-elevated px-3.5 py-2 font-mono text-xs"
                 />
               </div>
@@ -491,14 +479,14 @@ export const FalkorConfigDrawer: React.FC<FalkorConfigDrawerProps> = ({
                 disabled={connecting}
                 className="bubble-emerald px-5 py-2 text-xs font-semibold disabled:opacity-50"
               >
-                {connecting ? 'Connecting…' : 'Sync FalkorDB'}
+                {connecting ? 'Connecting…' : 'Sync database'}
               </button>
             </div>
           </form>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold">FalkorDB Cypher Script</span>
+              <span className="text-xs font-semibold">Cypher Script</span>
               <button
                 type="button"
                 onClick={handleCopy}
@@ -530,7 +518,7 @@ interface IngestDocumentModalProps {
 }
 
 const SAMPLE_CORPORATE_SPEC = `Payment Settlement & Ledger Architecture v2
-All cross-border merchant payouts route through the ISO-20022 settlement bus with a strict 250ms idempotency lock in Redis/FalkorDB. Failed webhook deliveries retry with exponential backoff up to 5 times before moving to the dead-letter queue.
+All cross-border merchant payouts route through the ISO-20022 settlement bus with a strict 250ms idempotency lock in Redis/graph database. Failed webhook deliveries retry with exponential backoff up to 5 times before moving to the dead-letter queue.
 
 Compliance & PCI-DSS Vaulting Rules
 Raw PAN and CVV data must never enter LLM context windows or application logs. All payment agents operate strictly on tokenized vault references (tok_live_*) governed by rotating KMS keys every 24 hours.

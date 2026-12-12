@@ -275,8 +275,8 @@ export interface GraphMemoryState {
   rootGraphId: string;
   rootGraphName: string;
   rootGraphDescription: string;
-  falkorConnected: boolean;
-  falkorEndpoint: string;
+  dbConnected: boolean;
+  dbEndpoint: string;
   availableModels: ModelDescriptor[];
   workflows: CustomWorkflow[];
   workspaces?: WorkspaceMetadata[];

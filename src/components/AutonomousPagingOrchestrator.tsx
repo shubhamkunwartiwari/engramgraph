@@ -419,7 +419,7 @@ export const AutonomousPagingOrchestrator: React.FC<AutonomousPagingOrchestrator
                       <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
                         <span className="inline-flex items-center gap-1.5 font-mono">
                           <Terminal className="w-3 h-3 text-emerald-400" />
-                          FalkorDB Cypher Query Executed
+                          Cypher Query Executed
                         </span>
                         <span className="font-mono tabular-nums">
                           {new Date(step.timestamp).toLocaleTimeString()}

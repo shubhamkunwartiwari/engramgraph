@@ -10,3 +10,9 @@ coverage/
 # runtime state written by the server
 data/
 results/*.tmp
+
+# Rust engine crate build output
+backend/target
+
+# Cargo build output (root crate)
+target/

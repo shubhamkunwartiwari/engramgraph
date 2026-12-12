@@ -1,5 +1,5 @@
 /**
- * Result types for the EngramGraph benchmark suite (server/realBenchmarkRunner.ts).
+ * Result types for the EngramGraph benchmark suite (backend/src/benchmark.rs).
  * Every number in these structures is computed by running the algorithms; none are typed in by hand.
  */
 
