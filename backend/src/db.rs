@@ -288,7 +288,7 @@ fn run_worker(dialect: Dialect, target: String, commands: Receiver<Command>, rea
 
 async fn create_schema(pool: &sqlx::Pool<sqlx::Any>, dialect: Dialect) -> Result<(), String> {
     for statement in dialect.create_statements() {
-        sqlx::query(sqlx::AssertSqlSafe(statement)).execute(pool).await.map_err(|e| e.to_string())?;
+        sqlx::query(&statement).execute(pool).await.map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -306,7 +306,7 @@ async fn apply_ops(pool: &sqlx::Pool<sqlx::Any>, dialect: Dialect, ops: &[Mirror
     for op in ops {
         match op {
             MirrorOp::Upsert { kind, id, props } => {
-                sqlx::query(sqlx::AssertSqlSafe(dialect.upsert_node_sql()))
+                sqlx::query(&dialect.upsert_node_sql())
                     .bind(kind.as_str())
                     .bind(id.as_str())
                     .bind(props_text(props))
@@ -315,7 +315,7 @@ async fn apply_ops(pool: &sqlx::Pool<sqlx::Any>, dialect: Dialect, ops: &[Mirror
                     .map_err(|e| e.to_string())?;
             }
             MirrorOp::Relate { kind, from, to, props } => {
-                sqlx::query(sqlx::AssertSqlSafe(dialect.upsert_edge_sql()))
+                sqlx::query(&dialect.upsert_edge_sql())
                     .bind(kind.as_str())
                     .bind(from.as_str())
                     .bind(to.as_str())
@@ -326,7 +326,7 @@ async fn apply_ops(pool: &sqlx::Pool<sqlx::Any>, dialect: Dialect, ops: &[Mirror
             }
             MirrorOp::Delete { kind, id } => match id.split_once(EDGE_KEY_SEPARATOR) {
                 Some((from, to)) => {
-                    sqlx::query(sqlx::AssertSqlSafe(dialect.delete_edge_sql()))
+                    sqlx::query(&dialect.delete_edge_sql())
                         .bind(kind.as_str())
                         .bind(from)
                         .bind(to)
@@ -335,7 +335,7 @@ async fn apply_ops(pool: &sqlx::Pool<sqlx::Any>, dialect: Dialect, ops: &[Mirror
                         .map_err(|e| e.to_string())?;
                 }
                 None => {
-                    sqlx::query(sqlx::AssertSqlSafe(dialect.delete_node_sql()))
+                    sqlx::query(&dialect.delete_node_sql())
                         .bind(kind.as_str())
                         .bind(id.as_str())
                         .execute(&mut *tx)
