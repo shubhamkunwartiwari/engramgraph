@@ -859,7 +859,7 @@ async fn db_connect(State(st): State<AppState>, Req(req): Req) -> Response {
     let body = req.body;
     if !truthy_field(&body, "url") {
         return bad_request(
-            "Database connection URL is required (e.g. postgres://user:pass@localhost:5432/engram, mysql://user:pass@localhost:3306/engram or sqlite:///path/to/engram.db)",
+            "Database connection URL is required (e.g. postgres://user:pass@localhost:5432/engram, mysql://user:pass@localhost:3306/engram, sqlite:///path/to/engram.db, mongodb://user:pass@localhost:27017/engram, neo4j://user:pass@localhost:7687, redis://localhost:6379/0)",
         );
     }
     let url = str_of(&body, "url");
@@ -873,6 +873,7 @@ async fn db_connect(State(st): State<AppState>, Req(req): Req) -> Response {
             let state_json = state.to_json_value();
             Ok::<_, EngineError>(json!({
                 "connected": status.connected,
+                "kind": status.kind,
                 "endpoint": status.endpoint,
                 "message": status.message,
                 "dbKind": db_kind,

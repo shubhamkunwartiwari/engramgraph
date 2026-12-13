@@ -198,3 +198,27 @@ async fn ide_client_type_is_kept_as_sent() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json_of(&text)["session"]["clientType"], serde_json::json!("Nope"));
 }
+
+#[tokio::test]
+async fn db_connect_reports_the_kind_and_rejects_unknown_schemes() {
+    let dir = std::env::temp_dir().join(format!("engram-api-db-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = app("", false, true);
+
+    let url = format!("sqlite://{}", dir.join("engram.db").display());
+    let body = serde_json::json!({ "url": url }).to_string();
+    let (status, text) = send(&app, Method::POST, "/api/db/connect", None, Some(&body)).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let json = json_of(&text);
+    assert_eq!(json["connected"], serde_json::json!(true));
+    assert_eq!(json["kind"], serde_json::json!("sqlite"));
+    assert_eq!(json["dbKind"], serde_json::json!("sqlite"));
+
+    let body = serde_json::json!({ "url": "ftp://example.test/engram" }).to_string();
+    let (status, text) = send(&app, Method::POST, "/api/db/connect", None, Some(&body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("mongodb+srv://") && text.contains("rediss://"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
