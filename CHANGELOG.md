@@ -5,7 +5,12 @@ Latest release (v4.2.0) archived under DOI [`10.5281/zenodo.23250573`](https://d
 ---
 
 ## [Unreleased] — Integrity, security and build fixes
+### Added — database adapters
+- **MongoDB, Neo4j and Redis mirrors.** `DATABASE_URL` now also accepts `mongodb://`, `mongodb+srv://` (documents in `engram_nodes` and `engram_edges`), `neo4j://`, `neo4j+s://`, `bolt://`, `bolt+s://` (one label per node kind, one relationship type per edge kind, values as parameters) and `redis://`, `rediss://` (hashes under `engram:node:` and `engram:edge:`, with member sets). `POST /api/db/connect` returns the database `kind`. An unknown scheme is rejected with the list of supported schemes. SQL behaviour is unchanged.
+- **Dependencies.** `mongodb` 3.10.2, `neo4rs` 0.8.1 and `redis` 1.8.5, pinned to versions that declare Rust 1.88 or older so the Vercel build on rustc 1.92 still works. `rustls` is a direct dependency at the version already in the lock.
+
 ### Changed — Rust backend and deployment
+- **Database schemes.** `DATABASE_URL` takes the schemes listed under "Added" above, not only `postgres://`, `mysql://` and `sqlite://`.
 - **Rust backend.** The engine and HTTP API are now a Rust crate (`backend/src`, served by axum). The TypeScript backend (`server.ts`, `server/`, `scripts/run-benchmark.ts`, `scripts/paperGenerator.ts`) and its tests were removed; the Rust tests (`cargo test`) replace them. The benchmark is reproduced by `cargo run --release --bin benchmark` and it regenerates the committed results byte for byte.
 - **Single crate at the repo root.** `Cargo.toml` at the root declares the server (`engramgraph-server`), the benchmark, the Vercel function (`api-index`, from `api/index.rs`) and the tests. `backend/Cargo.toml` was removed.
 - **FalkorDB removed.** `FALKORDB_URL` and `FALKORDB_GRAPH_NAME` are gone. `DATABASE_URL` (`postgres://`, `mysql://` or `sqlite://`) mirrors the graph into a database at startup; a failure only logs a warning.

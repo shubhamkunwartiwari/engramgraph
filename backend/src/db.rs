@@ -15,11 +15,20 @@
 //!
 //! After every mutation the engine builds a list of [`MirrorOp`]s that describe the same
 //! changes the TypeScript Cypher statements made, and hands them to a [`GraphSink`]. The sink
-//! is chosen by [`connect`] from the URL scheme (`postgres://`, `mysql://`/`mariadb://`,
-//! `sqlite://`). Nothing here sends Cypher or any other query language text to a database.
+//! is chosen by [`connect`] from the URL scheme (see [`SUPPORTED_SCHEMES`]):
 //!
-//! Ops are applied as a whole, in one transaction. Upserts replace the complete `props` object
-//! of the row, so the engine always sends a full snapshot of the entity it changed.
+//! * SQL (`postgres://`, `mysql://`/`mariadb://`, `sqlite://`): the tables below.
+//! * MongoDB (`mongodb://`, `mongodb+srv://`): see [`mongo`].
+//! * Neo4j (`neo4j://`, `neo4j+s://`, `bolt://`, `bolt+s://`): see [`neo4j`].
+//! * Redis (`redis://`, `rediss://`): see [`redis_kv`].
+//!
+//! The mirror sends only the document, row, node and relationship writes described by the ops.
+//! It never sends engine-authored query text, and every value travels as a bound parameter.
+//!
+//! SQL ops are applied as a whole, in one transaction. Redis ops are applied as one
+//! `MULTI`/`EXEC` transaction. MongoDB and Neo4j ops are applied in one batch as well (see those
+//! modules for the exact guarantees). Upserts replace the complete `props` object of the row, so
+//! the engine always sends a full snapshot of the entity it changed.
 //!
 //! Edge deletions use `MirrorOp::Delete` with `id` = `"<from>\u{1f}<to>"` (see
 //! [`MirrorOp::delete_edge`]).
@@ -42,12 +51,24 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+
+pub mod mongo;
+pub mod neo4j;
+pub mod redis_kv;
+
+/// Every URL scheme [`connect`] accepts, for error messages and documentation.
+pub const SUPPORTED_SCHEMES: &str = "postgres://, postgresql://, mysql://, mariadb://, sqlite://, \
+mongodb://, mongodb+srv://, neo4j://, neo4j+s://, bolt://, bolt+s://, redis://, rediss://";
 
 /// Separator used inside the `id` of an edge `Delete`.
 pub const EDGE_KEY_SEPARATOR: char = '\u{1f}';
 
 /// How long a caller waits for the database before it gives up on one batch.
 const APPLY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long an async driver may take to connect and answer its first ping.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One change to the mirror.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +93,7 @@ impl MirrorOp {
 
 /// A database that receives the mirror. The engine owns one optional sink.
 pub trait GraphSink: Send {
-    /// `"sqlite"`, `"postgres"` or `"mysql"`.
+    /// `"sqlite"`, `"postgres"`, `"mysql"`, `"mongodb"`, `"neo4j"` or `"redis"`.
     fn kind(&self) -> &str;
     /// The connection URL with any password masked.
     fn endpoint(&self) -> &str;
@@ -167,18 +188,29 @@ impl Dialect {
     }
 }
 
-fn dialect_for(url: &str) -> Result<Dialect, String> {
-    let scheme = url.split("://").next().unwrap_or("").to_ascii_lowercase();
-    if !url.contains("://") {
-        return Err("Database URL must look like postgres://, mysql:// or sqlite://".to_string());
-    }
-    match scheme.as_str() {
-        "postgres" | "postgresql" => Ok(Dialect::Postgres),
-        "mysql" | "mariadb" => Ok(Dialect::MySql),
-        "sqlite" => Ok(Dialect::Sqlite),
+/// The database family a URL selects. Only the scheme decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Sql(Dialect),
+    Mongo,
+    Neo4j,
+    Redis,
+}
+
+fn family_for(url: &str) -> Result<Family, String> {
+    let Some((scheme, _)) = url.split_once("://") else {
+        return Err(format!("Database URL must look like one of: {}", SUPPORTED_SCHEMES));
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "postgres" | "postgresql" => Ok(Family::Sql(Dialect::Postgres)),
+        "mysql" | "mariadb" => Ok(Family::Sql(Dialect::MySql)),
+        "sqlite" => Ok(Family::Sql(Dialect::Sqlite)),
+        "mongodb" | "mongodb+srv" => Ok(Family::Mongo),
+        "neo4j" | "neo4j+s" | "bolt" | "bolt+s" => Ok(Family::Neo4j),
+        "redis" | "rediss" => Ok(Family::Redis),
         other => Err(format!(
-            "Unsupported database URL scheme \"{}\". Use postgres://, mysql:// (or mariadb://) or sqlite://.",
-            other
+            "Unsupported database URL scheme \"{}\". Supported schemes: {}.",
+            other, SUPPORTED_SCHEMES
         )),
     }
 }
@@ -226,9 +258,18 @@ pub struct SqlSink {
     commands: Option<Sender<Command>>,
 }
 
-/// Opens a mirror for `url`, creates the schema if needed, and returns it.
+/// Opens a mirror for `url`, creates whatever schema it needs, and returns it. The scheme picks
+/// the family; an unknown scheme is an error that lists [`SUPPORTED_SCHEMES`].
 pub fn connect(url: &str) -> Result<Box<dyn GraphSink>, String> {
-    let dialect = dialect_for(url)?;
+    match family_for(url)? {
+        Family::Sql(dialect) => connect_sql(url, dialect),
+        Family::Mongo => connect_async::<mongo::MongoMirror>(url),
+        Family::Neo4j => connect_async::<neo4j::Neo4jMirror>(url),
+        Family::Redis => connect_async::<redis_kv::RedisMirror>(url),
+    }
+}
+
+fn connect_sql(url: &str, dialect: Dialect) -> Result<Box<dyn GraphSink>, String> {
     let target = normalise_url(url, dialect);
     let (cmd_tx, cmd_rx) = channel::<Command>();
     let (ready_tx, ready_rx) = channel::<Result<(), String>>();
@@ -352,6 +393,169 @@ fn props_text(props: &Map<String, Value>) -> String {
     serde_json::to_string(props).unwrap_or_else(|_| "{}".to_string())
 }
 
+// ---------------------------------------------------------------------------------------------
+// Async drivers (MongoDB, Neo4j, Redis)
+// ---------------------------------------------------------------------------------------------
+
+/// A driver with an async API. Its connection and every write run on one worker thread that owns
+/// a current-thread runtime, so the synchronous engine can call it from any thread. Commands
+/// arrive through a tokio channel, so the runtime keeps driving the driver's background tasks
+/// (connection pools, heartbeats) while the worker is idle.
+pub(crate) trait AsyncBackend: Sized + 'static {
+    /// The `kind` reported by [`GraphSink::kind`].
+    const KIND: &'static str;
+    /// Connects to `url`, checks that the server answers, and creates any schema it needs.
+    async fn open(url: &str) -> Result<Self, String>;
+    /// Applies the ops as one batch (see each backend for its atomicity).
+    async fn apply(&mut self, ops: &[MirrorOp]) -> Result<(), String>;
+    /// Removes every mirrored entity.
+    async fn reset(&mut self) -> Result<(), String>;
+}
+
+/// A mirror backed by an [`AsyncBackend`] running on its own worker thread.
+struct WorkerSink {
+    kind: &'static str,
+    endpoint: String,
+    commands: Option<UnboundedSender<Command>>,
+}
+
+/// rustls has two providers compiled in (`ring` for the MongoDB and Neo4j drivers, `aws-lc-rs`
+/// for `reqwest`), so it cannot pick one by itself. Redis and Neo4j build their TLS config without
+/// naming a provider and panic unless one is installed. This installs `aws-lc-rs`, which the
+/// binary already links for `reqwest`, as the process default. It only affects those implicit
+/// callers, which would panic without it. It runs once.
+fn install_tls_provider() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
+}
+
+fn connect_async<B: AsyncBackend>(url: &str) -> Result<Box<dyn GraphSink>, String> {
+    install_tls_provider();
+    let (cmd_tx, cmd_rx) = unbounded_channel::<Command>();
+    let (ready_tx, ready_rx) = channel::<Result<(), String>>();
+    let target = url.to_string();
+    thread::Builder::new()
+        .name(format!("engram-db-{}", B::KIND))
+        .spawn(move || run_async_worker::<B>(target, cmd_rx, ready_tx))
+        .map_err(|e| format!("could not start the database worker: {}", e))?;
+
+    match ready_rx.recv_timeout(APPLY_TIMEOUT) {
+        Ok(Ok(())) => Ok(Box::new(WorkerSink {
+            kind: B::KIND,
+            endpoint: redact_url(url),
+            commands: Some(cmd_tx),
+        })),
+        Ok(Err(msg)) => Err(msg),
+        Err(_) => Err("timed out while connecting to the database".to_string()),
+    }
+}
+
+fn run_async_worker<B: AsyncBackend>(
+    url: String,
+    mut commands: UnboundedReceiver<Command>,
+    ready: Sender<Result<(), String>>,
+) {
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            let _ = ready.send(Err(format!("could not start the database runtime: {}", e)));
+            return;
+        }
+    };
+    runtime.block_on(async move {
+        let opened = match tokio::time::timeout(OPEN_TIMEOUT, B::open(&url)).await {
+            Ok(opened) => opened,
+            Err(_) => Err(format!(
+                "no answer from the {} server after {} seconds. Check the host, port and credentials.",
+                B::KIND,
+                OPEN_TIMEOUT.as_secs()
+            )),
+        };
+        let mut backend = match opened {
+            Ok(backend) => backend,
+            Err(msg) => {
+                let _ = ready.send(Err(msg));
+                return;
+            }
+        };
+        let _ = ready.send(Ok(()));
+        while let Some(command) = commands.recv().await {
+            match command {
+                Command::Apply(ops, reply) => {
+                    let _ = reply.send(backend.apply(&ops).await);
+                }
+                Command::Reset(reply) => {
+                    let _ = reply.send(backend.reset().await);
+                }
+            }
+        }
+    });
+}
+
+impl GraphSink for WorkerSink {
+    fn kind(&self) -> &str {
+        self.kind
+    }
+
+    fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    fn apply(&mut self, ops: &[MirrorOp]) -> Result<(), String> {
+        self.request(|reply| Command::Apply(ops.to_vec(), reply))
+    }
+
+    fn reset(&mut self) -> Result<(), String> {
+        self.request(Command::Reset)
+    }
+}
+
+impl WorkerSink {
+    fn request(&mut self, make: impl FnOnce(Sender<Result<(), String>>) -> Command) -> Result<(), String> {
+        let Some(commands) = self.commands.as_ref() else {
+            return Err("database connection is closed".to_string());
+        };
+        let (reply_tx, reply_rx) = channel();
+        if commands.send(make(reply_tx)).is_err() {
+            self.commands = None;
+            return Err("database worker stopped".to_string());
+        }
+        match reply_rx.recv_timeout(APPLY_TIMEOUT) {
+            Ok(result) => result,
+            Err(_) => Err("timed out waiting for the database".to_string()),
+        }
+    }
+}
+
+/// Decodes `%XX` escapes in a URL component such as a user name or password. The error never
+/// echoes the input, because it may contain a secret.
+pub(crate) fn percent_decode(text: &str) -> Result<String, String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let byte = bytes
+                .get(i + 1..i + 3)
+                .and_then(|hex| std::str::from_utf8(hex).ok())
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            match byte {
+                Some(byte) => {
+                    out.push(byte);
+                    i += 3;
+                }
+                None => return Err("invalid percent-encoding in the database URL".to_string()),
+            }
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "database URL credentials are not valid UTF-8".to_string())
+}
+
 impl GraphSink for SqlSink {
     fn kind(&self) -> &str {
         self.dialect.name()
@@ -445,9 +649,53 @@ mod unit {
     }
 
     #[test]
-    fn rejects_unknown_scheme() {
-        assert!(dialect_for("redis://localhost:6379").is_err());
-        assert_eq!(dialect_for("mariadb://h/db").unwrap(), Dialect::MySql);
+    fn dispatches_every_supported_scheme() {
+        let cases = [
+            ("postgres://h/db", Family::Sql(Dialect::Postgres)),
+            ("PostgreSQL://h/db", Family::Sql(Dialect::Postgres)),
+            ("mysql://h/db", Family::Sql(Dialect::MySql)),
+            ("mariadb://h/db", Family::Sql(Dialect::MySql)),
+            ("sqlite:///tmp/a.db", Family::Sql(Dialect::Sqlite)),
+            ("mongodb://h/db", Family::Mongo),
+            ("mongodb+srv://h/db", Family::Mongo),
+            ("neo4j://h:7687", Family::Neo4j),
+            ("neo4j+s://h:7687", Family::Neo4j),
+            ("bolt://h:7687", Family::Neo4j),
+            ("bolt+s://h:7687", Family::Neo4j),
+            ("redis://h:6379", Family::Redis),
+            ("rediss://h:6379", Family::Redis),
+        ];
+        for (url, family) in cases {
+            assert_eq!(family_for(url).unwrap(), family, "{url}");
+        }
+    }
+
+    #[test]
+    fn unknown_scheme_error_lists_supported_schemes() {
+        let err = family_for("ftp://h/db").unwrap_err();
+        assert!(err.contains("\"ftp\""), "{err}");
+        for scheme in ["postgres://", "mongodb+srv://", "neo4j+s://", "rediss://"] {
+            assert!(err.contains(scheme), "{err}");
+        }
+        let err = family_for("no-scheme-here").unwrap_err();
+        assert!(err.contains("rediss://"), "{err}");
+    }
+
+    #[test]
+    fn percent_decodes_credentials() {
+        assert_eq!(percent_decode("p%40ss%3Aword").unwrap(), "p@ss:word");
+        assert_eq!(percent_decode("plain").unwrap(), "plain");
+        assert!(percent_decode("bad%zz").is_err());
+        assert!(percent_decode("cut%4").is_err());
+        // The error must not echo the credential it could not decode.
+        assert!(!percent_decode("secret%zz").unwrap_err().contains("secret"));
+    }
+
+    #[test]
+    fn redacts_password_for_async_families() {
+        assert_eq!(redact_url("mongodb+srv://u:pw@cluster.example/db"), "mongodb+srv://u:***@cluster.example/db");
+        assert_eq!(redact_url("neo4j+s://u:pw@h:7687"), "neo4j+s://u:***@h:7687");
+        assert_eq!(redact_url("rediss://:pw@h:6380/0"), "rediss://:***@h:6380/0");
     }
 
     #[test]

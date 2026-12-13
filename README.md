@@ -133,7 +133,7 @@ npm run build && npm start   # production: one process serves the built UI and t
 | `ENGRAM_API_TOKEN` | Bearer token required for every state-changing `/api` request. **Required in production**; without it (and without `ENGRAM_ALLOW_UNAUTHENTICATED=true`) mutations return 503. |
 | `ENGRAM_CORS_ORIGINS` | Comma-separated origins allowed cross-origin. Same-origin only by default. |
 | `ENGRAM_DATA_DIR` | Where workspace state is persisted (default `./data`, git-ignored; `/tmp` on Vercel, which is **not durable**). |
-| `DATABASE_URL` | Optional database that mirrors the graph: `postgres://`, `mysql://` or `sqlite://`. It is the only durable store on serverless hosts such as Vercel. |
+| `DATABASE_URL` | Optional database that mirrors the graph. The scheme picks the database: SQL (`postgres://`, `mysql://`, `mariadb://`, `sqlite://`), document (`mongodb://`, `mongodb+srv://`), graph (`neo4j://`, `neo4j+s://`, `bolt://`, `bolt+s://`) or key-value (`redis://`, `rediss://`). It is the only durable store on serverless hosts such as Vercel. |
 
 ### Concurrency control
 

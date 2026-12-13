@@ -502,6 +502,8 @@ pub struct RegisterIdeParams {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectResult {
     pub connected: bool,
+    /// The database family the URL selected: `sqlite`, `postgres`, `mysql`, `mongodb`, `neo4j` or `redis`.
+    pub kind: String,
     pub endpoint: String,
     pub message: String,
 }
@@ -993,6 +995,7 @@ impl GraphMemoryEngine {
                         self.save_to_disk();
                         Ok(ConnectResult {
                             connected: true,
+                            kind: kind.clone(),
                             endpoint: endpoint.clone(),
                             message: format!("Connected to {} database ({}) and synced the graph.", kind, endpoint),
                         })
