@@ -68,11 +68,11 @@ Tiers contain 20, 48, 144, 384, 800 nodes (seed workspace and Tiers S, M, L, XL)
 \hline
 \textbf{Tier} & $|V|$ & Full (JSON) & Full (compact) & v2 index & v2 mounted & v2 total & Saving vs compact \\
 \hline
-Seed Workspace & 20 & 1,760 & 500 & 491 & 250 & \textbf{741} & $0.0\%$ \\
-Tier-S (48 Nodes) & 48 & 4,224 & 1,200 & 414 & 527 & \textbf{941} & $21.6\%$ \\
-Tier-M (144 Nodes) & 144 & 12,672 & 3,600 & 943 & 662 & \textbf{1,605} & $55.4\%$ \\
-Tier-L (384 Nodes) & 384 & 33,792 & 9,600 & 2,154 & 740 & \textbf{2,894} & $69.9\%$ \\
-Tier-XL (800 Nodes) & 800 & 70,400 & 20,000 & 4,013 & 791 & \textbf{4,804} & $76.0\%$ \\
+Seed Workspace & 20 & 1,760 & 500 & 501 & 246 & \textbf{747} & $0.0\%$ \\
+Tier-S (48 Nodes) & 48 & 4,224 & 1,200 & 411 & 527 & \textbf{938} & $21.8\%$ \\
+Tier-M (144 Nodes) & 144 & 12,672 & 3,600 & 940 & 662 & \textbf{1,602} & $55.5\%$ \\
+Tier-L (384 Nodes) & 384 & 33,792 & 9,600 & 2,145 & 740 & \textbf{2,885} & $69.9\%$ \\
+Tier-XL (800 Nodes) & 800 & 70,400 & 20,000 & 4,001 & 791 & \textbf{4,792} & $76.0\%$ \\
 \hline
 \end{tabular}%
 }
@@ -110,11 +110,11 @@ Tier-XL (800 Nodes) & 60 & $0.0\%$ & $88.3\%$ & $78.3\%$ & $98.3\%$ & $33.3\%$ &
 \hline
 \textbf{Variant} & Tokens & Route & Intra & Cross & $\mathrm{Acc}_{\mathrm{chain}}$ & $p$ \\
 \hline
-EngramGraph v2 (Entity Anchors + 2-Hop Bridge Closure + Projection) & 2,894 & $86.7\%$ & $100.0\%$ & $80.6\%$ & \textbf{$90.0\%$} & ref. \\
-w/o Subgraph Projection (mount every node of each mounted sub-topic) & 3,122 & $86.7\%$ & $100.0\%$ & $80.6\%$ & \textbf{$90.0\%$} & $p=1.00$ \\
-w/o 2-Hop Bridge-Node Closure (anchors ON, bridge search OFF) & 2,726 & $86.7\%$ & $96.6\%$ & $58.1\%$ & \textbf{$76.7\%$} & $p=0.0078$ \\
-EngramGraph v1 (prose summary only: no anchors, no bridge closure, no projection) & 1,784 & $56.7\%$ & $79.3\%$ & $29.0\%$ & \textbf{$53.3\%$} & $p<0.0001$ \\
-Summary index only (nothing mounted) & 2,154 & $86.7\%$ & $0.0\%$ & $0.0\%$ & \textbf{$0.0\%$} & $p<0.0001$ \\
+EngramGraph v2 (Entity Anchors + 2-Hop Bridge Closure + Projection) & 2,885 & $86.7\%$ & $100.0\%$ & $80.6\%$ & \textbf{$90.0\%$} & ref. \\
+w/o Subgraph Projection (mount every node of each mounted sub-topic) & 3,113 & $86.7\%$ & $100.0\%$ & $80.6\%$ & \textbf{$90.0\%$} & $p=1.00$ \\
+w/o 2-Hop Bridge-Node Closure (anchors ON, bridge search OFF) & 2,717 & $86.7\%$ & $96.6\%$ & $58.1\%$ & \textbf{$76.7\%$} & $p=0.0078$ \\
+EngramGraph v1 (prose summary only: no anchors, no bridge closure, no projection) & 1,777 & $56.7\%$ & $79.3\%$ & $29.0\%$ & \textbf{$53.3\%$} & $p<0.0001$ \\
+Summary index only (nothing mounted) & 2,145 & $86.7\%$ & $0.0\%$ & $0.0\%$ & \textbf{$0.0\%$} & $p<0.0001$ \\
 \hline
 \end{tabular}%
 }
@@ -131,10 +131,10 @@ Summary index only (nothing mounted) & 2,154 & $86.7\%$ & $0.0\%$ & $0.0\%$ & \t
 \hline
 \textbf{Budget} & Flat Top-$K$ & 1-Hop & PPR & v2 & v2 tokens \\
 \hline
-500 & $23.3\%$ & $91.7\%$ & $93.3\%$ & $10.0\%$ & 2,628$^\dagger$ \\
-1,500 & $73.3\%$ & $91.7\%$ & $100.0\%$ & $10.0\%$ & 2,628$^\dagger$ \\
-2,895 & $93.3\%$ & $91.7\%$ & $100.0\%$ & $90.0\%$ & 2,894 \\
-4,000 & $93.3\%$ & $91.7\%$ & $100.0\%$ & $90.0\%$ & 3,122 \\
+500 & $23.3\%$ & $91.7\%$ & $93.3\%$ & $10.0\%$ & 2,619$^\dagger$ \\
+1,500 & $73.3\%$ & $91.7\%$ & $100.0\%$ & $10.0\%$ & 2,619$^\dagger$ \\
+2,886 & $93.3\%$ & $91.7\%$ & $100.0\%$ & $90.0\%$ & 2,885 \\
+4,000 & $93.3\%$ & $91.7\%$ & $100.0\%$ & $90.0\%$ & 3,113 \\
 \hline
 \end{tabular}%
 }
@@ -163,7 +163,7 @@ Summary index only (nothing mounted) & 2,154 & $86.7\%$ & $0.0\%$ & $0.0\%$ & \t
 \section{Findings}
 \begin{enumerate}
   \setlength{\itemsep}{3pt}\setlength{\parskip}{0pt}
-  \item \textbf{Finding 1 --- Small graphs.} On Tier-S and Tier-M the whole compact graph is 1200 and 3600 tokens and Full Context is $100\%$ accurate by construction, while EngramGraph v2 needs 941 and 1605 tokens for one call (1355 and 2548 for index plus reasoning calls) at 100.0\% and 91.7\% accuracy. Paging saves no tokens at these sizes and costs accuracy where it is below $100\%$.
+  \item \textbf{Finding 1 --- Small graphs.} On Tier-S and Tier-M the whole compact graph is 1200 and 3600 tokens and Full Context is $100\%$ accurate by construction, while EngramGraph v2 needs 938 and 1602 tokens for one call (1349 and 2542 for index plus reasoning calls) at 100.0\% and 91.7\% accuracy. Paging saves no tokens at these sizes and costs accuracy where it is below $100\%$.
   \item \textbf{Finding 2 --- Flat Top-$K$.} Flat Top-5 reaches only 0.0\% and 0.0\% on Tier-L and Tier-XL because unnamed bridge nodes share no query terms. Given the same budget as v2, Top-$K$ reaches 93.3\% and 88.3\%: v2 is below it on Tier-L (p=0.75 (n.s.)) and below it on Tier-XL (p=1.00 (n.s.)).
   \item \textbf{Finding 3 --- Naive summary paging degrades.} v1 falls to 53.3\% on Tier-L and 33.3\% on Tier-XL; entity anchors, bridge closure and projection (v2) raise this to 90.0\% and 86.7\%. This gap is partly built into the generator, whose prose summaries deliberately omit most modules (Section~\ref{sec:limits}).
   \item \textbf{Finding 4 --- Global PPR.} Budget-matched PPR reaches 100.0\% and 98.3\%, above and above v2 (McNemar p=0.0313 and p=0.0156). PPR needs the whole adjacency in memory and gives no write isolation.
