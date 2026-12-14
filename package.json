@@ -10,8 +10,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit && cargo check",
-    "test": "cargo test && tsx --test tests/skeleton.test.ts",
+    "lint": "tsc --noEmit && if command -v cargo >/dev/null 2>&1; then cargo check; fi",
+    "test": "if command -v cargo >/dev/null 2>&1; then cargo test; fi && tsx --test tests/skeleton.test.ts",
     "benchmark": "cargo run --release --bin benchmark",
     "skeleton": "tsx scripts/sync-skeleton.ts"
   },

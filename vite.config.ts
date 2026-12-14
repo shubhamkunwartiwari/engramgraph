@@ -1,14 +1,35 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import type {AddressInfo} from 'node:net';
+import {defineConfig, type Plugin} from 'vite';
+
+function safeApiProxyGuard(): Plugin {
+  return {
+    name: 'engram-safe-api-proxy-guard',
+    configureServer(server) {
+      server.middlewares.use('/api', (req, res, next) => {
+        const backendUrl = process.env.ENGRAM_BACKEND_URL;
+        const addr = server.httpServer?.address() as AddressInfo | null;
+        if (!backendUrl && addr && addr.port === 3000) {
+          res.statusCode = 503;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({error: 'Backend server unavailable on port 3000; using embedded browser graph engine.'}));
+          return;
+        }
+        next();
+      });
+    },
+  };
+}
 
 export default defineConfig(() => {
+  const proxyTarget = process.env.ENGRAM_BACKEND_URL || 'http://localhost:3000';
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), safeApiProxyGuard()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
@@ -17,9 +38,9 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
-      // The API is the Rust server (`npm start` or `cargo run --bin engramgraph-server`, port 3000).
+      // Proxies /api to Rust server when Vite is on another port (e.g. 5173) or ENGRAM_BACKEND_URL is set.
       proxy: {
-        '/api': 'http://localhost:3000',
+        '/api': proxyTarget,
       },
     },
   };

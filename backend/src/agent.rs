@@ -20,7 +20,7 @@ use crate::graph_algo::compose_summary;
 use crate::jsonfmt::to_js_pretty;
 use crate::types::*;
 
-const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
+const DEFAULT_GEMINI_MODEL: &str = "gemini-3.1-flash-lite";
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const MAX_TOOL_TURNS: usize = 5;
 

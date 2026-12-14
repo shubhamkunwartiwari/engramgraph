@@ -14,8 +14,11 @@ import {
   SUPPORTED_AGENT_MODELS,
 } from './types/memory.ts';
 import { HierarchicalGraphCanvas } from './components/HierarchicalGraphCanvas.tsx';
+import { KeywordsVectorsView } from './components/KeywordsVectorsView.tsx';
 import AppSkeleton from './components/AppSkeleton.tsx';
 import PaperExplainer from './components/PaperExplainer.tsx';
+import { apiFetch } from './utils/apiFetch.ts';
+import { generateSemanticVector } from './utils/vectorUtils.ts';
 import {
   NewSubtopicModal,
   MutateSubtopicModal,
@@ -47,11 +50,13 @@ import {
   Download,
   BookOpen,
   GraduationCap,
+  Hash,
   Sun,
   Moon,
 } from 'lucide-react';
 import {
   loadBrowserFallbackState,
+  saveBrowserFallbackState,
   resetBrowserFallbackState,
   browserCheckoutSubtopic,
   browserReleaseSubtopic,
@@ -71,14 +76,14 @@ import {
   browserHandleMcp,
 } from './utils/clientGraphFallback.ts';
 
-type ActiveView = 'home' | 'readme' | 'paper' | 'workflows' | 'builder' | 'sdk' | 'activity';
+type ActiveView = 'home' | 'vectors' | 'readme' | 'paper' | 'workflows' | 'builder' | 'sdk' | 'activity';
 
 const QUICK_EXAMPLES = [
   {
-    title: 'Claude → ChatGPT Relay',
+    title: 'Cross-Model Relay',
     subtitle: 'Switch models mid-task with zero loss',
     agents: ['agent_atlas', 'agent_cipher'],
-    swapTo: 'gpt-4o',
+    swapTo: 'gemini-3.1-flash-lite',
     prompt:
       'Audit our Envoy circuit breaker and Ed25519 lease rules, verify they preserve INC-409 mitigation paths across model switches, and commit a unified policy update.',
   },
@@ -144,7 +149,7 @@ export default function App() {
   const [newAgentName, setNewAgentName] = useState('');
   const [newAgentRole, setNewAgentRole] = useState('');
   const [newAgentSpecialty, setNewAgentSpecialty] = useState('');
-  const [newAgentModelId, setNewAgentModelId] = useState('claude-3-7-sonnet');
+  const [newAgentModelId, setNewAgentModelId] = useState('gemini-4-hydrogen');
 
   // Custom Workflow Builder State
   const [wfName, setWfName] = useState('');
@@ -159,14 +164,14 @@ export default function App() {
   >([
     {
       agentId: 'agent_atlas',
-      modelOverrideId: 'claude-3-7-sonnet',
+      modelOverrideId: 'gemini-4-hydrogen',
       instruction:
         'Check out relevant architecture sub-topics, verify constraints, and commit findings.',
       autoReleaseAfterStage: true,
     },
     {
       agentId: 'agent_cipher',
-      modelOverrideId: 'gpt-4o',
+      modelOverrideId: 'gemini-3.1-flash-lite',
       instruction:
         'Audit the newly committed nodes for compliance and update the executive summary.',
       autoReleaseAfterStage: true,
@@ -203,7 +208,7 @@ export default function App() {
 
   const fetchGraphState = useCallback(async () => {
     try {
-      const res = await fetch('/api/graph/state');
+      const res = await apiFetch('/api/graph/state');
       const contentType = res.headers.get('content-type') || '';
       if (!res.ok || !contentType.includes('application/json')) {
         throw new Error('Using embedded browser graph engine');
@@ -755,15 +760,33 @@ export default function App() {
   };
 
   const handleConnectDatabase = async (url: string) => {
-    const res = await fetch('/api/db/connect', {
+    const res = await apiFetch('/api/db/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url }),
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Database mirroring requires the Rust backend server.');
+    }
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Connection failed');
     setState(data.state);
     triggerToast(data.message);
+  };
+
+  const handleUpdateKeywords = async (subtopicId: string, keywords: string[]) => {
+    if (!state) return;
+    const vector = generateSemanticVector(keywords);
+    const nextState: GraphMemoryState = {
+      ...state,
+      subtopics: state.subtopics.map((s) =>
+        s.id === subtopicId ? { ...s, keywords, vector } : s
+      ),
+    };
+    saveBrowserFallbackState(nextState);
+    setState(nextState);
+    triggerToast(`Updated keywords & 16-D vector for [${subtopicId}].`);
   };
 
   const handleResetGraph = async () => {
@@ -1016,75 +1039,12 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
           <span>EngramGraph</span>
         </a>
 
-        {/* Zone 2: Clean text navigation links */}
-        <nav className="hidden md:flex items-center gap-7 text-xs font-semibold theme-text-secondary">
-          <button
-            type="button"
-            onClick={() => setActiveView('home')}
-            className={`py-1 transition-colors whitespace-nowrap ${
-              activeView === 'home'
-                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:opacity-80'
-            }`}
-          >
-            Graph Home
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('readme')}
-            className={`py-1 transition-colors whitespace-nowrap ${
-              activeView === 'readme'
-                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:opacity-80'
-            }`}
-          >
-            README Guide
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('paper')}
-            className={`py-1 transition-colors whitespace-nowrap ${
-              activeView === 'paper'
-                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:opacity-80'
-            }`}
-          >
-            Paper Explained
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('workflows')}
-            className={`py-1 transition-colors whitespace-nowrap ${
-              activeView === 'workflows'
-                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:opacity-80'
-            }`}
-          >
-            Workflows
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('builder')}
-            className={`py-1 transition-colors whitespace-nowrap ${
-              activeView === 'builder'
-                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:opacity-80'
-            }`}
-          >
-            Models & Agents
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('sdk')}
-            className={`py-1 transition-colors whitespace-nowrap ${
-              activeView === 'sdk'
-                ? 'text-emerald-500 underline decoration-emerald-500 decoration-2 underline-offset-8'
-                : 'hover:opacity-80'
-            }`}
-          >
-            Connect IDE
-          </button>
-        </nav>
+        {/* Zone 2: Clean Active Workspace Context */}
+        <div className="hidden md:flex items-center gap-2 text-xs theme-text-secondary">
+          <span className="font-semibold theme-text-primary">{state.rootGraphName}</span>
+          <span aria-hidden="true" className="opacity-40">·</span>
+          <span className="font-mono">{state.subtopics.length} sub-topics</span>
+        </div>
 
         {/* Zone 3: Theme Toggle + New Sub-Topic Action */}
         <div className="flex items-center gap-2.5">
@@ -1154,11 +1114,12 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
             <div className="space-y-1.5">
               {[
                 { id: 'home', label: 'Graph Home', icon: Compass },
+                { id: 'vectors', label: 'Keywords & Vectors', icon: Hash },
                 { id: 'readme', label: 'README & Guide', icon: BookOpen },
                 { id: 'paper', label: 'Paper Explained', icon: GraduationCap },
                 { id: 'workflows', label: 'Workflows', icon: GitBranch },
                 { id: 'builder', label: 'Models & Agents', icon: Cpu },
-                { id: 'sdk', label: 'Claude Code & Codex', icon: Code2 },
+                { id: 'sdk', label: 'Connect IDE / MCP', icon: Code2 },
                 { id: 'activity', label: 'Cypher Log', icon: Activity },
               ].map((item) => {
                 const Icon = item.icon;
@@ -1462,6 +1423,19 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
             </div>
           )}
 
+          {/* VIEW 1.5: KEYWORDS & 16-D VECTOR ROUTER */}
+          {activeView === 'vectors' && (
+            <KeywordsVectorsView
+              state={state}
+              selectedAgentId={selectedAgentId}
+              activeAgent={activeAgent}
+              onCheckoutSubtopic={handleCheckoutSubtopic}
+              onReleaseSubtopic={handleReleaseSubtopic}
+              onUpdateKeywords={handleUpdateKeywords}
+              onOpenNewSubtopic={() => setIsNewSubtopicOpen(true)}
+            />
+          )}
+
           {/* VIEW 2: DEDICATED IN-APP README & VISUAL GUIDE */}
           {activeView === 'readme' && (
             <div className="space-y-6">
@@ -1705,7 +1679,7 @@ requests.post(f"{ENGRAM_URL}/api/v1/release", json={"agentId": AGENT_ID, "subtop
                             ...prev,
                             {
                               agentId: state.agents[0]?.id || 'agent_atlas',
-                              modelOverrideId: availableModels[0]?.id || 'claude-3-7-sonnet',
+                              modelOverrideId: availableModels[0]?.id || 'gemini-4-hydrogen',
                               instruction: '',
                               autoReleaseAfterStage: true,
                             },

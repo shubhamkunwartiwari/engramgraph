@@ -12,30 +12,30 @@
 
 | Tier | Full ctx (compact) | Full ctx (JSON) | v2 index | v2 mounted | v2 total | Reduction vs compact | Reduction vs JSON |
 | :-- | --: | --: | --: | --: | --: | --: | --: |
-| Seed Workspace | 500 | 1,760 | 501 | 246 | 747 | 0.0% | 57.6% |
-| Tier-S (48 Nodes) | 1,200 | 4,224 | 411 | 527 | 938 | 21.8% | 77.8% |
-| Tier-M (144 Nodes) | 3,600 | 12,672 | 940 | 662 | 1,602 | 55.5% | 87.4% |
-| Tier-L (384 Nodes) | 9,600 | 33,792 | 2,145 | 740 | 2,885 | 69.9% | 91.5% |
-| Tier-XL (800 Nodes) | 20,000 | 70,400 | 4,001 | 791 | 4,792 | 76.0% | 93.2% |
+| Seed Workspace | 500 | 1,760 | 491 | 250 | 741 | 0.0% | 57.9% |
+| Tier-S (48 Nodes) | 1,200 | 4,224 | 414 | 527 | 941 | 21.6% | 77.7% |
+| Tier-M (144 Nodes) | 3,600 | 12,672 | 943 | 662 | 1,605 | 55.4% | 87.3% |
+| Tier-L (384 Nodes) | 9,600 | 33,792 | 2,154 | 740 | 2,894 | 69.9% | 91.4% |
+| Tier-XL (800 Nodes) | 20,000 | 70,400 | 4,013 | 791 | 4,804 | 76.0% | 93.2% |
 
 ### Ablation (Tier-L)
 
 | Variant | Active tokens | Routing | Intra-topic | Cross-topic | Complete-chain | McNemar vs v2 |
 | :-- | --: | --: | --: | --: | --: | :-- |
-| EngramGraph v2 (Entity Anchors + 2-Hop Bridge Closure + Projection) | 2,885 | 86.7% | 100.0% | 80.6% | 90.0% | ref. |
-| w/o Subgraph Projection (mount every node of each mounted sub-topic) | 3,113 | 86.7% | 100.0% | 80.6% | 90.0% | p=1.00 (n.s.) |
-| w/o 2-Hop Bridge-Node Closure (anchors ON, bridge search OFF) | 2,717 | 86.7% | 96.6% | 58.1% | 76.7% | p=0.0078 |
-| EngramGraph v1 (prose summary only: no anchors, no bridge closure, no projection) | 1,777 | 56.7% | 79.3% | 29.0% | 53.3% | p<0.0001 |
-| Summary index only (nothing mounted) | 2,145 | 86.7% | 0.0% | 0.0% | 0.0% | p<0.0001 |
+| EngramGraph v2 (Entity Anchors + 2-Hop Bridge Closure + Projection) | 2,894 | 86.7% | 100.0% | 80.6% | 90.0% | ref. |
+| w/o Subgraph Projection (mount every node of each mounted sub-topic) | 3,122 | 86.7% | 100.0% | 80.6% | 90.0% | p=1.00 (n.s.) |
+| w/o 2-Hop Bridge-Node Closure (anchors ON, bridge search OFF) | 2,726 | 86.7% | 96.6% | 58.1% | 76.7% | p=0.0078 |
+| EngramGraph v1 (prose summary only: no anchors, no bridge closure, no projection) | 1,784 | 56.7% | 79.3% | 29.0% | 53.3% | p<0.0001 |
+| Summary index only (nothing mounted) | 2,154 | 86.7% | 0.0% | 0.0% | 0.0% | p<0.0001 |
 
 ### Token-budget sweep (Tier-L, complete-chain accuracy)
 
 | Budget | Flat Top-K | 1-hop | PPR | EngramGraph v2 | v2 tokens used | v2 within budget |
 | --: | --: | --: | --: | --: | --: | :-- |
-| 500 | 23.3% | 91.7% | 93.3% | 10.0% | 2,619 | no (index alone exceeds it) |
-| 1,500 | 73.3% | 91.7% | 100.0% | 10.0% | 2,619 | no (index alone exceeds it) |
-| 2,886 | 93.3% | 91.7% | 100.0% | 90.0% | 2,885 | yes |
-| 4,000 | 93.3% | 91.7% | 100.0% | 90.0% | 3,113 | yes |
+| 500 | 23.3% | 91.7% | 93.3% | 10.0% | 2,628 | no (index alone exceeds it) |
+| 1,500 | 73.3% | 91.7% | 100.0% | 10.0% | 2,628 | no (index alone exceeds it) |
+| 2,895 | 93.3% | 91.7% | 100.0% | 90.0% | 2,894 | yes |
+| 4,000 | 93.3% | 91.7% | 100.0% | 90.0% | 3,122 | yes |
 
 ### Concurrent writers (real engine, 100 logical commits each)
 

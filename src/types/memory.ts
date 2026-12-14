@@ -34,38 +34,10 @@ export interface ModelDescriptor {
 
 export const SUPPORTED_AGENT_MODELS: ModelDescriptor[] = [
   {
-    id: 'claude-3-7-sonnet',
-    label: 'Claude 3.7 Sonnet',
-    provider: 'Anthropic Claude',
-    endpointRoute: 'anthropic://claude-3-7-sonnet',
-    contextBudgetTokens: 8192,
-  },
-  {
-    id: 'claude-3-5-haiku',
-    label: 'Claude 3.5 Haiku',
-    provider: 'Anthropic Claude',
-    endpointRoute: 'anthropic://claude-3-5-haiku',
-    contextBudgetTokens: 4096,
-  },
-  {
-    id: 'gpt-4o',
-    label: 'ChatGPT (GPT-4o)',
-    provider: 'OpenAI ChatGPT',
-    endpointRoute: 'openai://gpt-4o',
-    contextBudgetTokens: 8192,
-  },
-  {
-    id: 'o3-mini',
-    label: 'ChatGPT (o3-mini)',
-    provider: 'OpenAI ChatGPT',
-    endpointRoute: 'openai://o3-mini',
-    contextBudgetTokens: 8192,
-  },
-  {
-    id: 'gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash',
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
     provider: 'Google Gemini',
-    endpointRoute: 'gemini://gemini-3.8-flash',
+    endpointRoute: 'gemini://gemini-4-hydrogen',
     contextBudgetTokens: 16384,
   },
   {
@@ -73,13 +45,6 @@ export const SUPPORTED_AGENT_MODELS: ModelDescriptor[] = [
     label: 'Gemini 3.1 Flash Lite',
     provider: 'Google Gemini',
     endpointRoute: 'gemini://gemini-3.1-flash-lite',
-    contextBudgetTokens: 8192,
-  },
-  {
-    id: 'llama-3.3-70b',
-    label: 'Llama 3.3 70B Instruct',
-    provider: 'Meta Llama',
-    endpointRoute: 'vllm://llama-3.3-70b-instruct',
     contextBudgetTokens: 8192,
   },
 ];
@@ -145,6 +110,8 @@ export interface SubTopic {
   domain: string;
   color: string;
   summary: string;
+  keywords?: string[];
+  vector?: number[];
   version: number;
   updatedAt: string;
   lastUpdatedBy: string;

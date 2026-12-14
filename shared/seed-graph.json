@@ -7,38 +7,10 @@
   "dbKind": "embedded",
   "availableModels": [
     {
-      "id": "claude-3-7-sonnet",
-      "label": "Claude 3.7 Sonnet",
-      "provider": "Anthropic Claude",
-      "endpointRoute": "anthropic://claude-3-7-sonnet",
-      "contextBudgetTokens": 8192
-    },
-    {
-      "id": "claude-3-5-haiku",
-      "label": "Claude 3.5 Haiku",
-      "provider": "Anthropic Claude",
-      "endpointRoute": "anthropic://claude-3-5-haiku",
-      "contextBudgetTokens": 4096
-    },
-    {
-      "id": "gpt-4o",
-      "label": "ChatGPT (GPT-4o)",
-      "provider": "OpenAI ChatGPT",
-      "endpointRoute": "openai://gpt-4o",
-      "contextBudgetTokens": 8192
-    },
-    {
-      "id": "o3-mini",
-      "label": "ChatGPT (o3-mini)",
-      "provider": "OpenAI ChatGPT",
-      "endpointRoute": "openai://o3-mini",
-      "contextBudgetTokens": 8192
-    },
-    {
-      "id": "gemini-3.8-flash",
-      "label": "Gemini 3.8 Flash",
+      "id": "gemini-4-hydrogen",
+      "label": "Gemini 4 Hydrogen",
       "provider": "Google Gemini",
-      "endpointRoute": "gemini://gemini-3.8-flash",
+      "endpointRoute": "gemini://gemini-4-hydrogen",
       "contextBudgetTokens": 16384
     },
     {
@@ -47,33 +19,26 @@
       "provider": "Google Gemini",
       "endpointRoute": "gemini://gemini-3.1-flash-lite",
       "contextBudgetTokens": 8192
-    },
-    {
-      "id": "llama-3.3-70b",
-      "label": "Llama 3.3 70B Instruct",
-      "provider": "Meta Llama",
-      "endpointRoute": "vllm://llama-3.3-70b-instruct",
-      "contextBudgetTokens": 8192
     }
   ],
   "workflows": [
     {
       "id": "wf_cross_model_audit",
-      "name": "Claude → ChatGPT Architecture & Security Relay",
-      "description": "Step 1 (Atlas on Claude 3.7) audits Gateway & Storage topology; Step 2 (Cipher on GPT-4o) verifies Zero-Trust leases and commits unified compliance rules.",
+      "name": "Architecture & Security Multi-Stage Relay",
+      "description": "Step 1 (Atlas on Gemini 4 Hydrogen) audits Gateway & Storage topology; Step 2 (Cipher on Gemini 3.1 Flash Lite) verifies Zero-Trust leases and commits unified compliance rules.",
       "createdAt": "2026-10-08T07:00:00Z",
       "stages": [
         {
           "id": "stage_1",
           "agentId": "agent_atlas",
-          "modelOverrideId": "claude-3-7-sonnet",
+          "modelOverrideId": "gemini-4-hydrogen",
           "instruction": "Inspect Service Topology (sub_arch) and Graph Paging Engine (sub_storage), verify Envoy 150ms circuit breaker alignment, and commit any missing architectural links.",
           "autoReleaseAfterStage": true
         },
         {
           "id": "stage_2",
           "agentId": "agent_cipher",
-          "modelOverrideId": "gpt-4o",
+          "modelOverrideId": "gemini-3.1-flash-lite",
           "instruction": "Check out Zero-Trust Auth (sub_sec) and Incident Ledger (sub_sre), verify Ed25519 lease expiry protects against INC-409 saturation, and update the security summary.",
           "autoReleaseAfterStage": true
         }
@@ -82,20 +47,20 @@
     {
       "id": "wf_incident_to_product",
       "name": "Incident Triage → SLA & Cost Governance Pipeline",
-      "description": "Step 1 (Nova on Gemini 3.8 Flash) triages SRE runbooks; Step 2 (Vanguard on o3-mini) updates enterprise SLA & token budget constraints.",
+      "description": "Step 1 (Nova on Gemini 4 Hydrogen) triages SRE runbooks; Step 2 (Vanguard on Gemini 3.1 Flash Lite) updates enterprise SLA & token budget constraints.",
       "createdAt": "2026-10-08T07:10:00Z",
       "stages": [
         {
           "id": "stage_sre",
           "agentId": "agent_nova",
-          "modelOverrideId": "gemini-3.8-flash",
+          "modelOverrideId": "gemini-4-hydrogen",
           "instruction": "Pull Incident Ledger (sub_sre), document automated connection draining for high-concurrency tenant bursts, and commit a new Procedure node.",
           "autoReleaseAfterStage": true
         },
         {
           "id": "stage_prod",
           "agentId": "agent_vanguard",
-          "modelOverrideId": "o3-mini",
+          "modelOverrideId": "gemini-3.1-flash-lite",
           "instruction": "Pull Product & Tenant Governance (sub_product), link the new SRE draining procedure to the $0.004/turn cost ceiling, and update the executive summary.",
           "autoReleaseAfterStage": true
         }
@@ -669,11 +634,11 @@
       "id": "agent_atlas",
       "name": "Atlas",
       "role": "Topology & Storage Architect",
-      "specialty": "Service routing, FalkorDB multigraph schema, and sub-topic partitioning",
+      "specialty": "Service routing, multigraph schema, and sub-topic partitioning",
       "accentColor": "#10B981",
-      "activeModelId": "claude-3-7-sonnet",
-      "activeModelLabel": "Claude 3.7 Sonnet",
-      "activeProvider": "Anthropic Claude",
+      "activeModelId": "gemini-4-hydrogen",
+      "activeModelLabel": "Gemini 4 Hydrogen",
+      "activeProvider": "Google Gemini",
       "modelSwitchCount": 2,
       "status": "idle",
       "mountedSubtopicIds": [],
@@ -690,9 +655,9 @@
       "role": "Security & Guardrail Auditor",
       "specialty": "Zero-trust leases, PII scrubbing, and Cypher query safety",
       "accentColor": "#F59E0B",
-      "activeModelId": "gpt-4o",
-      "activeModelLabel": "ChatGPT (GPT-4o)",
-      "activeProvider": "OpenAI ChatGPT",
+      "activeModelId": "gemini-3.1-flash-lite",
+      "activeModelLabel": "Gemini 3.1 Flash Lite",
+      "activeProvider": "Google Gemini",
       "modelSwitchCount": 1,
       "status": "idle",
       "mountedSubtopicIds": [],
@@ -709,8 +674,8 @@
       "role": "SRE & Incident Responder",
       "specialty": "Root-cause graph traversal, lease eviction, and latency mitigations",
       "accentColor": "#F43F5E",
-      "activeModelId": "gemini-3.8-flash",
-      "activeModelLabel": "Gemini 3.8 Flash",
+      "activeModelId": "gemini-4-hydrogen",
+      "activeModelLabel": "Gemini 4 Hydrogen",
       "activeProvider": "Google Gemini",
       "modelSwitchCount": 1,
       "status": "idle",
@@ -729,9 +694,9 @@
       "role": "Product & Tenant Coordinator",
       "specialty": "SLA governance, token budget optimization, and cross-team handoffs",
       "accentColor": "#A855F7",
-      "activeModelId": "o3-mini",
-      "activeModelLabel": "ChatGPT (o3-mini)",
-      "activeProvider": "OpenAI ChatGPT",
+      "activeModelId": "gemini-3.1-flash-lite",
+      "activeModelLabel": "Gemini 3.1 Flash Lite",
+      "activeProvider": "Google Gemini",
       "modelSwitchCount": 1,
       "status": "idle",
       "mountedSubtopicIds": [],
@@ -750,10 +715,10 @@
       "timestamp": "2026-10-08T07:16:02Z",
       "agentId": "agent_nova",
       "agentName": "Nova",
-      "activeModel": "ChatGPT (GPT-4o)",
+      "activeModel": "Gemini 3.1 Flash Lite",
       "phase": "INDEX_SCAN",
       "summary": "Loaded RootGraph handle & 5 Sub-Topic summaries (209 tokens). 0 full sub-topics mounted.",
-      "detail": "Nova (running on ChatGPT GPT-4o) inspected the Sub-Topic Summary Directory to locate context relevant to INC-409 connection pool saturation.",
+      "detail": "Nova (running on Gemini 3.1 Flash Lite) inspected the Sub-Topic Summary Directory to locate context relevant to INC-409 connection pool saturation.",
       "cypherQuery": "MATCH (g:RootGraph {id: 'engram_main_context'})-[:HAS_SUBTOPIC]->(s:SubTopic)\nRETURN s.id, s.name, s.domain, s.summary, s.version ORDER BY s.id",
       "activeTokensBefore": 209,
       "activeTokensAfter": 209
@@ -764,13 +729,13 @@
       "timestamp": "2026-10-08T07:16:08Z",
       "agentId": "agent_nova",
       "agentName": "Nova",
-      "activeModel": "ChatGPT (GPT-4o)",
+      "activeModel": "Gemini 3.1 Flash Lite",
       "phase": "PAGE_IN_CHECKOUT",
       "subtopicId": "sub_sre",
       "subtopicName": "Incident Ledger & SLA Runbooks",
       "summary": "Paged in Sub-Topic [sub_sre] into active working memory (+365 tokens).",
       "detail": "Nova requested full MemoryNodes inside sub_sre while keeping the other 4 sub-topics unloaded in the graph.",
-      "cypherQuery": "MATCH (a:Agent {id: 'agent_nova'}), (s:SubTopic {id: 'sub_sre'})\nMERGE (a)-[:HOLDING_CONTEXT {checkedOutAt: '2026-10-08T07:16:08Z', activeModel: 'ChatGPT (GPT-4o)'}]->(s)\nWITH s MATCH (s)-[:CONTAINS_MEMORY]->(m:MemoryNode)\nOPTIONAL MATCH (m)-[r]->(t:MemoryNode)\nRETURN s, collect(m) AS nodes, collect(r) AS edges",
+      "cypherQuery": "MATCH (a:Agent {id: 'agent_nova'}), (s:SubTopic {id: 'sub_sre'})\nMERGE (a)-[:HOLDING_CONTEXT {checkedOutAt: '2026-10-08T07:16:08Z', activeModel: 'Gemini 3.1 Flash Lite'}]->(s)\nWITH s MATCH (s)-[:CONTAINS_MEMORY]->(m:MemoryNode)\nOPTIONAL MATCH (m)-[r]->(t:MemoryNode)\nRETURN s, collect(m) AS nodes, collect(r) AS edges",
       "activeTokensBefore": 209,
       "activeTokensAfter": 574
     },
@@ -780,13 +745,13 @@
       "timestamp": "2026-10-08T07:17:05Z",
       "agentId": "agent_nova",
       "agentName": "Nova",
-      "activeModel": "Gemini 3.8 Flash",
+      "activeModel": "Gemini 4 Hydrogen",
       "phase": "MODEL_HOT_SWAP",
       "subtopicId": "sub_sre",
       "subtopicName": "Incident Ledger & SLA Runbooks",
-      "summary": "Hot-swapped Nova model: ChatGPT (GPT-4o) → Gemini 3.8 Flash (0 tokens lost; leases & paths preserved).",
-      "detail": "Because state lives in FalkorDB rather than LLM thread memory, Gemini 3.8 Flash inherited the active sub_sre lease, all 5 sub-topic summaries, and 2 traversal paths without re-fetching.",
-      "cypherQuery": "MATCH (a:Agent {id: 'agent_nova'})\nSET a.activeModelId = 'gemini-3.8-flash', a.activeModelLabel = 'Gemini 3.8 Flash', a.modelSwitchCount = a.modelSwitchCount + 1\nWITH a OPTIONAL MATCH (a)-[lease:HOLDING_CONTEXT]->(s:SubTopic)\nSET lease.activeModel = 'Gemini 3.8 Flash'\nRETURN a.id, a.activeModelLabel, collect(s.id) AS preservedSubtopicLeases",
+      "summary": "Hot-swapped Nova model: Gemini 3.1 Flash Lite → Gemini 4 Hydrogen (0 tokens lost; leases & paths preserved).",
+      "detail": "Because state lives in the graph store rather than LLM thread memory, Gemini 4 Hydrogen inherited the active sub_sre lease, all 5 sub-topic summaries, and 2 traversal paths without re-fetching.",
+      "cypherQuery": "MATCH (a:Agent {id: 'agent_nova'})\nSET a.activeModelId = 'gemini-4-hydrogen', a.activeModelLabel = 'Gemini 4 Hydrogen', a.modelSwitchCount = a.modelSwitchCount + 1\nWITH a OPTIONAL MATCH (a)-[lease:HOLDING_CONTEXT]->(s:SubTopic)\nSET lease.activeModel = 'Gemini 4 Hydrogen'\nRETURN a.id, a.activeModelLabel, collect(s.id) AS preservedSubtopicLeases",
       "activeTokensBefore": 574,
       "activeTokensAfter": 574
     },
@@ -796,13 +761,13 @@
       "timestamp": "2026-10-08T07:17:40Z",
       "agentId": "agent_nova",
       "agentName": "Nova",
-      "activeModel": "Gemini 3.8 Flash",
+      "activeModel": "Gemini 4 Hydrogen",
       "phase": "GRAPH_COMMIT",
       "subtopicId": "sub_sre",
       "subtopicName": "Incident Ledger & SLA Runbooks",
       "summary": "Updated [sub_sre] graph with 84% token reduction metric & bumped summary to v3.",
-      "detail": "Nova (now on Gemini 3.8 Flash) committed MemoryNode [node_sre_3], linked it via [:MITIGATES] to [node_sre_1], and regenerated the sub_sre executive summary.",
-      "cypherQuery": "MATCH (s:SubTopic {id: 'sub_sre'})\nCREATE (s)-[:CONTAINS_MEMORY]->(m:MemoryNode {id: 'node_sre_3', kind: 'Fact', authoredByModel: 'Gemini 3.8 Flash', title: 'Sub-Topic Paging Cut Token Spend by 84%'})\nWITH s, m MATCH (inc:MemoryNode {id: 'node_sre_1'})\nMERGE (m)-[:MITIGATES]->(inc)\nSET s.summary = $updatedSummary, s.version = s.version + 1, s.lastUpdatedByModel = 'Gemini 3.8 Flash'",
+      "detail": "Nova (now on Gemini 4 Hydrogen) committed MemoryNode [node_sre_3], linked it via [:MITIGATES] to [node_sre_1], and regenerated the sub_sre executive summary.",
+      "cypherQuery": "MATCH (s:SubTopic {id: 'sub_sre'})\nCREATE (s)-[:CONTAINS_MEMORY]->(m:MemoryNode {id: 'node_sre_3', kind: 'Fact', authoredByModel: 'Gemini 4 Hydrogen', title: 'Sub-Topic Paging Cut Token Spend by 84%'})\nWITH s, m MATCH (inc:MemoryNode {id: 'node_sre_1'})\nMERGE (m)-[:MITIGATES]->(inc)\nSET s.summary = $updatedSummary, s.version = s.version + 1, s.lastUpdatedByModel = 'Gemini 4 Hydrogen'",
       "activeTokensBefore": 574,
       "activeTokensAfter": 574
     },
@@ -812,11 +777,11 @@
       "timestamp": "2026-10-08T07:18:00Z",
       "agentId": "agent_nova",
       "agentName": "Nova",
-      "activeModel": "Gemini 3.8 Flash",
+      "activeModel": "Gemini 4 Hydrogen",
       "phase": "PAGE_OUT_RELEASE",
       "subtopicId": "sub_sre",
       "subtopicName": "Incident Ledger & SLA Runbooks",
-      "summary": "Evicted [sub_sre] back to FalkorDB (-365 tokens). Active context reset to 209 tokens.",
+      "summary": "Evicted [sub_sre] back to graph (-365 tokens). Active context reset to 209 tokens.",
       "detail": "After completing the incident update, Nova released the sub_sre context lease so its working memory returned to holding only the graph summary index.",
       "cypherQuery": "MATCH (a:Agent {id: 'agent_nova'})-[lease:HOLDING_CONTEXT]->(s:SubTopic {id: 'sub_sre'})\nDELETE lease\nRETURN a.id, s.id, s.version",
       "activeTokensBefore": 574,

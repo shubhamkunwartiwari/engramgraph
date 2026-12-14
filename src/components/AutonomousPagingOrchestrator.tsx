@@ -30,7 +30,7 @@ interface AutonomousPagingOrchestratorProps {
 
 const PRESET_SCENARIOS = [
   {
-    label: 'Cross-Model Relay: Claude → ChatGPT → Gemini',
+    label: 'Cross-Model Relay: Gemini 4 Hydrogen → Flash Lite',
     agents: ['agent_atlas', 'agent_cipher', 'agent_nova'],
     prompt:
       'Audit our cross-region Envoy circuit breaker and Ed25519 lease rules, verify they preserve INC-409 mitigation paths across model switches, and commit a unified policy update.',
@@ -66,7 +66,9 @@ export const AutonomousPagingOrchestrator: React.FC<AutonomousPagingOrchestrator
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(['agent_atlas', 'agent_cipher']);
   const [autoEvictOnFinish, setAutoEvictOnFinish] = useState<boolean>(true);
   const [enableMidRunSwap, setEnableMidRunSwap] = useState<boolean>(true);
-  const [midRunTargetModelId, setMidRunTargetModelId] = useState<string>('gpt-4o');
+  const [midRunTargetModelId, setMidRunTargetModelId] = useState<string>(
+    state.availableModels[1]?.id || state.availableModels[0]?.id || 'gemini-3.1-flash-lite'
+  );
   const [expandedStepId, setExpandedStepId] = useState<string | null>(
     state.traceHistory[state.traceHistory.length - 1]?.id || null
   );
@@ -127,7 +129,7 @@ export const AutonomousPagingOrchestrator: React.FC<AutonomousPagingOrchestrator
             Model-Agnostic Agent Paging Runner
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Agents run across Claude, ChatGPT, and Gemini. Switching models mid-task preserves all sub-topic leases, nodes, and graph paths.
+            Agents run across Gemini and any custom registered models. Switching models mid-task preserves all sub-topic leases, nodes, and graph paths.
           </p>
         </div>
 
@@ -221,7 +223,7 @@ export const AutonomousPagingOrchestrator: React.FC<AutonomousPagingOrchestrator
                   onChange={(e) => setMidRunTargetModelId(e.target.value)}
                   className="bg-[#0F1522] border border-slate-700 px-2.5 py-1 text-xs font-mono text-amber-300"
                 >
-                  {SUPPORTED_AGENT_MODELS.map((m) => (
+                  {(state.availableModels.length > 0 ? state.availableModels : SUPPORTED_AGENT_MODELS).map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label} ({m.provider})
                     </option>

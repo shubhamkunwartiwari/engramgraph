@@ -619,7 +619,7 @@ export const HierarchicalGraphCanvas: React.FC<HierarchicalGraphCanvasProps> = (
             </div>
 
             <div className="text-[11px] theme-text-muted pt-3 border-t border-slate-500/15 flex items-center justify-between">
-              <span>Last updated by {selectedSubtopic.lastUpdatedByModel || 'Claude 3.7'}</span>
+              <span>Last updated by {selectedSubtopic.lastUpdatedByModel || 'Gemini 4 Hydrogen'}</span>
               <span className="font-mono tabular-nums">
                 {selectedSubtopic.summaryTokenCount}t summary / {selectedSubtopic.fullTokenCount}t full
               </span>

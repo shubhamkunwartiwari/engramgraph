@@ -82,8 +82,18 @@ export function loadBrowserFallbackState(): GraphMemoryState {
       if (raw) {
         const parsed = JSON.parse(raw) as GraphMemoryState;
         if (parsed && Array.isArray(parsed.subtopics) && Array.isArray(parsed.agents)) {
-          if (!Array.isArray(parsed.availableModels) || parsed.availableModels.length === 0) {
-            parsed.availableModels = structuredClone(SUPPORTED_AGENT_MODELS);
+          const validIds = new Set(SUPPORTED_AGENT_MODELS.map((m) => m.id));
+          const customModels = Array.isArray(parsed.availableModels)
+            ? parsed.availableModels.filter((m) => m.isCustom)
+            : [];
+          parsed.availableModels = [...structuredClone(SUPPORTED_AGENT_MODELS), ...customModels];
+          const fallbackModel = parsed.availableModels[0];
+          for (const ag of parsed.agents) {
+            if (!validIds.has(ag.activeModelId) && !customModels.some((m) => m.id === ag.activeModelId)) {
+              ag.activeModelId = fallbackModel.id;
+              ag.activeModelLabel = fallbackModel.label;
+              ag.activeProvider = fallbackModel.provider;
+            }
           }
           if (!Array.isArray(parsed.workflows)) {
             parsed.workflows = structuredClone(DEFAULT_WORKFLOWS);

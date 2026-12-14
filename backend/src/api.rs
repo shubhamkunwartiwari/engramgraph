@@ -1069,7 +1069,7 @@ async fn create_agent(State(st): State<AppState>, Req(req): Req) -> Response {
     let model_id = if truthy_field(&body, "modelId") {
         str_of(&body, "modelId")
     } else {
-        "claude-3-7-sonnet".to_string()
+        "gemini-4-hydrogen".to_string()
     };
     let params = CreateAgentParams {
         name: str_of(&body, "name"),

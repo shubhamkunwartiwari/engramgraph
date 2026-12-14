@@ -622,7 +622,7 @@ impl GraphMemoryEngine {
                     repo_branch: "main".into(),
                     bound_agent_id: first.id.clone(),
                     bound_agent_name: first.name.clone(),
-                    active_model: "Claude 3.7 Sonnet".into(),
+                    active_model: "Gemini 4 Hydrogen".into(),
                     last_tool_called: "engram_get_index".into(),
                     status: IdeSessionStatus::Connected,
                     connected_at: "2026-10-08T08:10:00Z".into(),
@@ -636,7 +636,7 @@ impl GraphMemoryEngine {
                     repo_branch: "feat/graph-memory".into(),
                     bound_agent_id: second.id.clone(),
                     bound_agent_name: second.name.clone(),
-                    active_model: "ChatGPT (o3-mini)".into(),
+                    active_model: "Gemini 3.1 Flash Lite".into(),
                     last_tool_called: "engram_checkout_subtopic".into(),
                     status: IdeSessionStatus::Connected,
                     connected_at: "2026-10-08T08:15:00Z".into(),
@@ -662,7 +662,7 @@ impl GraphMemoryEngine {
             .collect();
         for t in parsed.trace_history.iter_mut() {
             if t.active_model.is_empty() {
-                t.active_model = "Claude 3.7 Sonnet".into();
+                t.active_model = "Gemini 4 Hydrogen".into();
             }
         }
         parsed.ide_sessions_after_workspaces = ide_after;
@@ -2595,7 +2595,7 @@ impl GraphMemoryEngine {
                     Ok(text_result(text))
                 }
                 "engram_switch_model" => {
-                    let model_id = js_str_or(args.get("modelId"), "gpt-4o");
+                    let model_id = js_str_or(args.get("modelId"), "gemini-3.1-flash-lite");
                     let res = self.switch_agent_model(&agent_id, &model_id)?;
                     Ok(text_result(to_js_pretty(&res)))
                 }

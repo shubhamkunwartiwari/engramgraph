@@ -225,7 +225,7 @@ export const AgentWorkingMemoryInspector: React.FC<AgentWorkingMemoryInspectorPr
           onChange={(e) => handleModelChange(e.target.value)}
           className="bg-[#0F1522] border border-emerald-500/50 px-3 py-1.5 text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-400 shrink-0"
         >
-          {SUPPORTED_AGENT_MODELS.map((m) => (
+          {(state.availableModels.length > 0 ? state.availableModels : SUPPORTED_AGENT_MODELS).map((m) => (
             <option key={m.id} value={m.id}>
               {m.provider}: {m.label}
             </option>

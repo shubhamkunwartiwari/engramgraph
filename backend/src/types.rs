@@ -122,13 +122,8 @@ pub fn supported_agent_models() -> Vec<ModelDescriptor> {
         }
     }
     vec![
-        m("claude-3-7-sonnet", "Claude 3.7 Sonnet", ModelProvider::AnthropicClaude, "anthropic://claude-3-7-sonnet", 8192.0),
-        m("claude-3-5-haiku", "Claude 3.5 Haiku", ModelProvider::AnthropicClaude, "anthropic://claude-3-5-haiku", 4096.0),
-        m("gpt-4o", "ChatGPT (GPT-4o)", ModelProvider::OpenAiChatGpt, "openai://gpt-4o", 8192.0),
-        m("o3-mini", "ChatGPT (o3-mini)", ModelProvider::OpenAiChatGpt, "openai://o3-mini", 8192.0),
-        m("gemini-3.8-flash", "Gemini 3.8 Flash", ModelProvider::GoogleGemini, "gemini://gemini-3.8-flash", 16384.0),
+        m("gemini-4-hydrogen", "Gemini 4 Hydrogen", ModelProvider::GoogleGemini, "gemini://gemini-4-hydrogen", 16384.0),
         m("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", ModelProvider::GoogleGemini, "gemini://gemini-3.1-flash-lite", 8192.0),
-        m("llama-3.3-70b", "Llama 3.3 70B Instruct", ModelProvider::MetaLlama, "vllm://llama-3.3-70b-instruct", 8192.0),
     ]
 }
 
