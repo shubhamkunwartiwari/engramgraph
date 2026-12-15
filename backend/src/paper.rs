@@ -10,17 +10,21 @@ use crate::types::{AcademicBenchmarkSuiteResult, BenchmarkScaleRow};
 pub const OFFICIAL_PAPER_DOI: &str = "10.5281/zenodo.23250573";
 pub const OFFICIAL_AUTHOR_ORCID: &str = "0009-0004-8262-7647";
 
-pub const OFFICIAL_PAPER_BIBTEX: &str = "@misc{tiwary2026engramgraph,
-  title        = {When Does Sub-Graph Paging Help? An Empirical Comparison of Full-Context, Top-K, Personalized PageRank, and Summary-Indexed Graph Memory for Multi-Agent Systems},
-  author       = {Tiwary, Shubham Kunwar},
-  year         = {2026},
-  month        = oct,
-  publisher    = {Zenodo},
-  version      = {4.3.0},
-  doi          = {10.5281/zenodo.23250573},
-  url          = {https://doi.org/10.5281/zenodo.23250573},
-  note         = {ORCID: 0009-0004-8262-7647}
-}";
+pub const OFFICIAL_PAPER_BIBTEX: &str = concat!(
+    "@misc{tiwary2026engramgraph,\n",
+    "  title        = {When Does Sub-Graph Paging Help? An Empirical Comparison of Full-Context, Top-K, Personalized PageRank, and Summary-Indexed Graph Memory for Multi-Agent Systems},\n",
+    "  author       = {Tiwary, Shubham Kunwar},\n",
+    "  year         = {2026},\n",
+    "  month        = oct,\n",
+    "  publisher    = {Zenodo},\n",
+    "  version      = {",
+    env!("CARGO_PKG_VERSION"),
+    "},\n",
+    "  doi          = {10.5281/zenodo.23250573},\n",
+    "  url          = {https://doi.org/10.5281/zenodo.23250573},\n",
+    "  note         = {ORCID: 0009-0004-8262-7647}\n",
+    "}",
+);
 
 /// `r.scaleTiers.find(t => t.tier.startsWith('Tier-L'))`.
 pub fn tier_l(r: &AcademicBenchmarkSuiteResult) -> Option<&BenchmarkScaleRow> {
@@ -415,7 +419,7 @@ pub fn latex_occ_table(r: &AcademicBenchmarkSuiteResult) -> String {
 
 const ABSTRACT: &str = r"External knowledge graphs are increasingly used through the Model Context Protocol to share long-term state between heterogeneous agents, but there is little empirical guidance on how retrieval strategies trade active tokens against multi-hop completeness and concurrent-write safety. We compare Compact Full Context, flat and budget-matched lexical Top-$K$, 1-hop expansion, Personalized PageRank (PPR) and summary-indexed sub-graph paging (EngramGraph v1 and v2) on seeded synthetic graphs of @@nodesMin@@ to @@nodesXL@@ nodes (@@totalQueries@@ multi-hop queries in total, $25$ tokens/node). Budget-matched baselines receive the same tokens as EngramGraph v2 on every query. On Tier-L and Tier-XL, EngramGraph v2 reaches @@lV2@@ and @@xlV2@@ complete-chain accuracy against @@lV1@@ and @@xlV1@@ for naive summary paging (v1), @@lTopK@@ and @@xlTopK@@ for budget-matched Top-$K$, and @@lPpr@@ and @@xlPpr@@ for budget-matched PPR. Exact McNemar tests are reported for every comparison. Driving the real engine with @@occAgents@@ concurrent writers, optimistic concurrency control rejected @@occRejected@@ overlapping stale commits and lost @@occLost@@ updates, whereas the same schedule would silently overwrite @@occSilent@@ newer writes without it. The graphs are synthetic and no LLM is called; Section~\ref{sec:limits} states what that does and does not show.";
 
-const INTRO: &str = r"When several LLM agents collaborate on a system, externalizing shared state into a property graph $G=(V,E)$ keeps it out of any single model's context window. Designers must then choose how to assemble each turn's prompt: serialize the whole graph, retrieve flat Top-$K$ nodes~\cite{chhikara2025mem0,anthropic2024mcp}, expand 1-hop neighborhoods~\cite{guo2024lightrag}, run global Personalized PageRank~\cite{gutierrez2024hipporag}, or page partitioned sub-graphs through summaries~\cite{packer2023memgpt,edge2024graphrag}. We ask:
+const INTRO: &str = r"When several LLM agents collaborate on a system, externalizing shared state into a property graph $G=(V,E)$~\cite{rasmussen2025zep} keeps it out of any single model's context window. Designers must then choose how to assemble each turn's prompt: serialize the whole graph, retrieve flat Top-$K$ nodes~\cite{chhikara2025mem0,anthropic2024mcp}, expand 1-hop neighborhoods~\cite{guo2024lightrag}, run global Personalized PageRank~\cite{gutierrez2024hipporag}, or page partitioned sub-graphs through recursive or sub-topic summaries~\cite{packer2023memgpt,edge2024graphrag,sarthi2024raptor}. We ask:
 \begin{enumerate}
   \setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
   \item \textbf{RQ1:} How does naive two-sentence summary paging (v1) scale from @@nodesMin@@ to @@nodesXL@@ nodes, and why does it fail?
@@ -495,7 +499,7 @@ const PAPER_TEMPLATE: &str = r"% ===============================================
   \textbf{@@authorName@@}\\[3pt]
   \small @@affiliation@@\\
   \small Email: \texttt{@@email@@} \quad|\quad ORCID: \texttt{@@orcid@@}\\
-  \small Preprint DOI: \texttt{@@doi@@} \quad|\quad Version 4.3.0
+  \small Preprint DOI: \texttt{@@doi@@} \quad|\quad Version @@version@@
 }
 \date{December 2026}
 
@@ -618,7 +622,7 @@ pub fn generate_latex_paper(author_name: &str, affiliation: &str, email: &str, r
             ],
         ),
         fill(
-            r"\textbf{Finding 4 --- Global PPR.} Budget-matched PPR reaches @@lPpr@@ and @@xlPpr@@, @@cmpL@@ and @@cmpXL@@ v2 (McNemar @@pL@@ and @@pXL@@). PPR needs the whole adjacency in memory and gives no write isolation.",
+            r"\textbf{Finding 4 --- Global PPR.} Budget-matched PPR reaches @@lPpr@@ and @@xlPpr@@, @@cmpL@@ v2 on Tier-L and @@cmpXL@@ v2 on Tier-XL (McNemar @@pL@@ and @@pXL@@). PPR needs the whole adjacency in memory and gives no write isolation.",
             &[
                 ("lPpr", p1_of(l.hippo_rag_ppr_ans_acc_pct)),
                 ("xlPpr", p1_of(xl.hippo_rag_ppr_ans_acc_pct)),
@@ -660,6 +664,7 @@ pub fn generate_latex_paper(author_name: &str, affiliation: &str, email: &str, r
             ("email", email.to_string()),
             ("orcid", OFFICIAL_AUTHOR_ORCID.to_string()),
             ("doi", OFFICIAL_PAPER_DOI.to_string()),
+            ("version", env!("CARGO_PKG_VERSION").to_string()),
             ("abstract", abstract_text),
             ("intro", intro),
             ("paradigms", PARADIGMS.to_string()),

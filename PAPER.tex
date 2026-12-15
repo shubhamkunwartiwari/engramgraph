@@ -20,7 +20,7 @@
   \textbf{Shubham Kunwar Tiwary}\\[3pt]
   \small Department of Artificial Intelligence and Data Science\\
   \small Email: \texttt{shubhamkunwartiwari@gmail.com} \quad|\quad ORCID: \texttt{0009-0004-8262-7647}\\
-  \small Preprint DOI: \texttt{10.5281/zenodo.23250573} \quad|\quad Version 4.3.0
+  \small Preprint DOI: \texttt{10.5281/zenodo.23250573} \quad|\quad Version 4.2.0
 }
 \date{December 2026}
 
@@ -32,7 +32,7 @@
 \end{abstract}
 
 \section{Introduction \& Research Questions}
-When several LLM agents collaborate on a system, externalizing shared state into a property graph $G=(V,E)$ keeps it out of any single model's context window. Designers must then choose how to assemble each turn's prompt: serialize the whole graph, retrieve flat Top-$K$ nodes~\cite{chhikara2025mem0,anthropic2024mcp}, expand 1-hop neighborhoods~\cite{guo2024lightrag}, run global Personalized PageRank~\cite{gutierrez2024hipporag}, or page partitioned sub-graphs through summaries~\cite{packer2023memgpt,edge2024graphrag}. We ask:
+When several LLM agents collaborate on a system, externalizing shared state into a property graph $G=(V,E)$~\cite{rasmussen2025zep} keeps it out of any single model's context window. Designers must then choose how to assemble each turn's prompt: serialize the whole graph, retrieve flat Top-$K$ nodes~\cite{chhikara2025mem0,anthropic2024mcp}, expand 1-hop neighborhoods~\cite{guo2024lightrag}, run global Personalized PageRank~\cite{gutierrez2024hipporag}, or page partitioned sub-graphs through recursive or sub-topic summaries~\cite{packer2023memgpt,edge2024graphrag,sarthi2024raptor}. We ask:
 \begin{enumerate}
   \setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
   \item \textbf{RQ1:} How does naive two-sentence summary paging (v1) scale from 20 to 800 nodes, and why does it fail?
@@ -166,7 +166,7 @@ Summary index only (nothing mounted) & 2,145 & $86.7\%$ & $0.0\%$ & $0.0\%$ & \t
   \item \textbf{Finding 1 --- Small graphs.} On Tier-S and Tier-M the whole compact graph is 1200 and 3600 tokens and Full Context is $100\%$ accurate by construction, while EngramGraph v2 needs 938 and 1602 tokens for one call (1349 and 2542 for index plus reasoning calls) at 100.0\% and 91.7\% accuracy. Paging saves no tokens at these sizes and costs accuracy where it is below $100\%$.
   \item \textbf{Finding 2 --- Flat Top-$K$.} Flat Top-5 reaches only 0.0\% and 0.0\% on Tier-L and Tier-XL because unnamed bridge nodes share no query terms. Given the same budget as v2, Top-$K$ reaches 93.3\% and 88.3\%: v2 is below it on Tier-L (p=0.75 (n.s.)) and below it on Tier-XL (p=1.00 (n.s.)).
   \item \textbf{Finding 3 --- Naive summary paging degrades.} v1 falls to 53.3\% on Tier-L and 33.3\% on Tier-XL; entity anchors, bridge closure and projection (v2) raise this to 90.0\% and 86.7\%. This gap is partly built into the generator, whose prose summaries deliberately omit most modules (Section~\ref{sec:limits}).
-  \item \textbf{Finding 4 --- Global PPR.} Budget-matched PPR reaches 100.0\% and 98.3\%, above and above v2 (McNemar p=0.0313 and p=0.0156). PPR needs the whole adjacency in memory and gives no write isolation.
+  \item \textbf{Finding 4 --- Global PPR.} Budget-matched PPR reaches 100.0\% and 98.3\%, above v2 on Tier-L and above v2 on Tier-XL (McNemar p=0.0313 and p=0.0156). PPR needs the whole adjacency in memory and gives no write isolation.
   \item \textbf{Finding 5 --- Concurrent writes.} With version-checked commits the engine auto-merged stale commits touching disjoint nodes, rejected overlapping ones for rebase, and lost no committed update in any of 4 configurations; without the check the same schedules would overwrite 5, 16, 37, 97 newer writes (for 2, 4, 8, 16 agents).
 \end{enumerate}
 
